@@ -1,0 +1,207 @@
+package hu.rmz.hometodo
+
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import hu.rmz.hometodo.data.SyncService
+import hu.rmz.hometodo.model.Hu
+import hu.rmz.hometodo.ui.AppBar
+import hu.rmz.hometodo.ui.AppIcons
+import hu.rmz.hometodo.ui.AppState
+import hu.rmz.hometodo.ui.HomeTheme
+import hu.rmz.hometodo.ui.OccSheet
+import hu.rmz.hometodo.ui.Overlay
+import hu.rmz.hometodo.ui.PairHostScreen
+import hu.rmz.hometodo.ui.PairJoinScreen
+import hu.rmz.hometodo.ui.SettingsScreen
+import hu.rmz.hometodo.ui.SetupScreen
+import hu.rmz.hometodo.ui.ShoppingScreen
+import hu.rmz.hometodo.ui.Tab
+import hu.rmz.hometodo.ui.TaskEditor
+import hu.rmz.hometodo.ui.TasksScreen
+import hu.rmz.hometodo.ui.TodayScreen
+import hu.rmz.hometodo.ui.WeekScreen
+import hu.rmz.hometodo.ui.defaultCategory
+import hu.rmz.hometodo.ui.toast
+import java.io.File
+import java.time.LocalDate
+
+class MainActivity : ComponentActivity() {
+    private val container get() = (application as HomeApp).container
+    private lateinit var app: AppState
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        app = AppState(container, onServiceSettingsChanged = { SyncService.apply(this); askPermissions() })
+        setContent {
+            HomeTheme {
+                Surface { AppRoot(app) }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.refreshToday()
+        container.sync.start("ui")
+        container.sync.syncNow()
+        SyncService.apply(this)
+        if (container.config.household() != null) askPermissions()
+    }
+
+    override fun onStop() {
+        container.sync.stop("ui")
+        super.onStop()
+    }
+
+    private var asked = false
+
+    /** Értesítés (háttérszinkron jelzése) és – Android 17-től – helyi hálózat engedély. */
+    private fun askPermissions() {
+        if (asked) return
+        asked = true
+        val wanted = buildList {
+            if (Build.VERSION.SDK_INT >= 33) add(android.Manifest.permission.POST_NOTIFICATIONS)
+            val local = "android.permission.ACCESS_LOCAL_NETWORK"
+            if (runCatching { packageManager.getPermissionInfo(local, 0) }.isSuccess) add(local)
+        }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isNotEmpty()) permissionLauncher.launch(wanted.toTypedArray())
+    }
+
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        container.sync.householdChanged()
+        container.sync.syncNow()
+    }
+}
+
+@Composable
+fun AppRoot(app: AppState) {
+    val ctx = LocalContext.current
+    val data by app.store.data.collectAsState()
+    val cfg by app.config.value.collectAsState()
+    val status by app.sync.status.collectAsState()
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val msg = runCatching {
+                val bytes = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                if (app.c.engine.importFile(bytes)) "Importálva, az adatok összefésülve." else "Nem volt új adat a fájlban."
+            }.getOrElse { it.message ?: "Sikertelen import" }
+            toast(ctx, msg)
+        }
+    }
+    val onExport = {
+        runCatching {
+            val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
+            val f = File(dir, "otthoni-teendok-${LocalDate.now()}.rmzhome")
+            f.writeBytes(app.c.engine.exportFile())
+            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", f)
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "application/octet-stream"
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            ctx.startActivity(android.content.Intent.createChooser(send, "Titkosított export küldése"))
+        }.onFailure { toast(ctx, it.message ?: "Sikertelen export") }
+        Unit
+    }
+
+    BackHandler(enabled = app.overlays.isNotEmpty() || app.tab != Tab.TODAY) {
+        if (!app.back()) app.tab = Tab.TODAY
+    }
+
+    val overlay = app.overlays.lastOrNull()
+    if (cfg.householdId == null && overlay == null) {
+        SetupScreen(app)
+        return
+    }
+    when (overlay) {
+        is Overlay.EditTask -> key(overlay) { TaskEditor(app, data, overlay) }
+        Overlay.Settings -> SettingsScreen(app, data, onExport, onImport = { importLauncher.launch(arrayOf("*/*")) })
+        Overlay.PairHost -> PairHostScreen(app)
+        Overlay.PairJoin -> PairJoinScreen(app, data)
+        null -> MainScaffold(app, data, syncing = status.busy)
+    }
+    if (overlay == null) OccSheet(app, data)
+}
+
+@Composable
+private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, syncing: Boolean) {
+    val title = when (app.tab) {
+        Tab.TODAY -> "Ma"
+        Tab.WEEK -> "Heti terv"
+        Tab.SHOPPING -> "Bevásárlólista"
+        Tab.TASKS -> "Minden feladat"
+    }
+    val subtitle = if (app.tab == Tab.TODAY) Hu.long(app.today).replaceFirstChar { it.uppercase() } else null
+    Scaffold(
+        topBar = {
+            AppBar(title, subtitle) {
+                IconButton(onClick = { app.sync.syncNow() }) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (syncing) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        else Icon(AppIcons.Sync, "Szinkronizálás")
+                    }
+                }
+                IconButton(onClick = { app.open(Overlay.Settings) }, modifier = Modifier.testTag("settings")) { Icon(AppIcons.Settings, "Beállítások") }
+            }
+        },
+        bottomBar = {
+            NavigationBar {
+                val icons = mapOf(Tab.TODAY to AppIcons.Today, Tab.WEEK to AppIcons.Week, Tab.SHOPPING to AppIcons.Cart, Tab.TASKS to AppIcons.List)
+                for (t in Tab.entries) {
+                    NavigationBarItem(
+                        selected = app.tab == t,
+                        onClick = { app.tab = t },
+                        icon = { Icon(icons.getValue(t), null) },
+                        label = { Text(t.label) },
+                        modifier = Modifier.testTag("tab:${t.name}"),
+                    )
+                }
+            }
+        },
+        floatingActionButton = {
+            if (app.tab != Tab.SHOPPING) FloatingActionButton(
+                onClick = { app.open(Overlay.EditTask(null, defaultCategory(app.tab), if (app.tab == Tab.TODAY) app.today else null)) },
+                modifier = Modifier.testTag("fab"),
+            ) { Icon(AppIcons.Add, "Új feladat") }
+        },
+    ) { pad ->
+        when (app.tab) {
+            Tab.TODAY -> TodayScreen(app, data, pad)
+            Tab.WEEK -> WeekScreen(app, data, pad)
+            Tab.SHOPPING -> ShoppingScreen(app, data, pad)
+            Tab.TASKS -> TasksScreen(app, data, pad)
+        }
+    }
+}

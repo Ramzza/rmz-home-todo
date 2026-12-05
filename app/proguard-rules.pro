@@ -1,0 +1,5 @@
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.**
+-keep,includedescriptorclasses class hu.rmz.hometodo.**$$serializer { *; }
+-keepclassmembers class hu.rmz.hometodo.** { *** Companion; }
+-keepclasseswithmembers class hu.rmz.hometodo.** { kotlinx.serialization.KSerializer serializer(...); }

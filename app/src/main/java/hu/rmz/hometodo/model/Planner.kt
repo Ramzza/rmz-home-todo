@@ -1,0 +1,194 @@
+package hu.rmz.hometodo.model
+
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
+
+enum class OccKind { DATED, WEEK, ANYTIME }
+
+/** Egy feladat egy konkrét alkalma. */
+data class Occ(
+    val task: TaskDef,
+    val key: String,
+    val kind: OccKind,
+    /** DATED: a nap; WEEK: a hét hétfője; ANYTIME: null. */
+    val date: LocalDate?,
+    val assigneeId: String?,
+    val done: Boolean,
+    val doneBy: String?,
+    val doneAt: Long,
+    val reassigned: Boolean,
+    val overdue: Boolean = false,
+) {
+    val minutes: Int get() = task.minutes
+}
+
+/** Egy személy (vagy memberId == null esetén „Bárki”) terhelése (R5). */
+data class Load(
+    val memberId: String?,
+    val total: Int,
+    val done: Int,
+    val count: Int,
+    val doneCount: Int,
+) {
+    val remaining: Int get() = total - done
+    val remainingCount: Int get() = count - doneCount
+}
+
+data class TodayPlan(
+    val overdue: List<Occ>,
+    val today: List<Occ>,
+    val thisWeek: List<Occ>,
+    val anytime: List<Occ>,
+) {
+    /** A mai összesítésbe a lejárt és a mai alkalmak számítanak. */
+    val forSummary: List<Occ> get() = overdue + today
+    val all: List<Occ> get() = overdue + today + thisWeek + anytime
+}
+
+fun LocalDate.monday(): LocalDate = with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+
+object Planner {
+
+    fun startDate(r: Repeat): LocalDate = runCatching { LocalDate.parse(r.start) }.getOrElse { LocalDate.of(2000, 1, 1) }
+
+    /** Van-e a szabálynak dátumhoz kötött alkalma az adott napon (R2). */
+    fun occursOn(r: Repeat, date: LocalDate): Boolean {
+        val start = startDate(r)
+        if (date < start) return false
+        val n = r.interval.coerceAtLeast(1).toLong()
+        return when (r.type) {
+            RepeatType.ONCE -> date == start
+            RepeatType.ANYTIME, RepeatType.WEEKLY_ANY -> false
+            RepeatType.DAILY -> true
+            RepeatType.EVERY_N_DAYS -> ChronoUnit.DAYS.between(start, date) % n == 0L
+            RepeatType.WEEKLY -> {
+                val days = r.days.ifEmpty { listOf(start.dayOfWeek.value) }
+                date.dayOfWeek.value in days &&
+                    ChronoUnit.WEEKS.between(start.monday(), date.monday()) % n == 0L
+            }
+            RepeatType.MONTHLY -> {
+                val months = ChronoUnit.MONTHS.between(YearMonth.from(start), YearMonth.from(date))
+                months % n == 0L && date.dayOfMonth == r.dayOfMonth.coerceIn(1, 31).coerceAtMost(date.lengthOfMonth())
+            }
+        }
+    }
+
+    /** Heti 1× szabálynál esedékes-e az adott (hétfővel kezdődő) hét. */
+    fun dueInWeek(r: Repeat, weekStart: LocalDate): Boolean {
+        if (r.type != RepeatType.WEEKLY_ANY) return false
+        val first = startDate(r).monday()
+        if (weekStart < first) return false
+        return ChronoUnit.WEEKS.between(first, weekStart) % r.interval.coerceAtLeast(1) == 0L
+    }
+
+    fun occ(data: HomeData, task: TaskDef, kind: OccKind, date: LocalDate?, overdue: Boolean = false): Occ {
+        val key = occKey(task.id, date?.toString() ?: ANY_KEY)
+        val c = data.completions[key]?.takeIf { !it.deleted }
+        val a = data.assignments[key]?.takeIf { !it.deleted }
+        val rawAssignee = if (a != null) a.assigneeId else task.assigneeId
+        return Occ(
+            task = task,
+            key = key,
+            kind = kind,
+            date = date,
+            assigneeId = data.member(rawAssignee)?.id,
+            done = c?.done == true,
+            doneBy = c?.takeIf { it.done }?.byId,
+            doneAt = c?.takeIf { it.done }?.at ?: 0,
+            reassigned = a != null,
+            overdue = overdue,
+        )
+    }
+
+    /** Dátumhoz kötött alkalmak [from, to] között (mindkét vég benne van). */
+    fun dated(data: HomeData, from: LocalDate, to: LocalDate): List<Occ> {
+        val tasks = data.liveTasks
+        val out = ArrayList<Occ>()
+        var d = from
+        while (d <= to) {
+            for (t in tasks) if (occursOn(t.repeat, d)) out += occ(data, t, OccKind.DATED, d)
+            d = d.plusDays(1)
+        }
+        return out
+    }
+
+    /** „Heti 1×” alkalmak az adott hétre. */
+    fun weekFlex(data: HomeData, weekStart: LocalDate): List<Occ> =
+        data.liveTasks.filter { dueInWeek(it.repeat, weekStart) }.map { occ(data, it, OccKind.WEEK, weekStart) }
+
+    /** Minden alkalom egy időszakban: a dátumhoz kötöttek, és az érintett hetek heti 1× teendői. */
+    fun range(data: HomeData, from: LocalDate, to: LocalDate): List<Occ> {
+        val out = ArrayList(dated(data, from, to))
+        var w = from.monday()
+        while (w <= to) {
+            out += weekFlex(data, w)
+            w = w.plusWeeks(1)
+        }
+        return out
+    }
+
+    /** A „Ma” nézet tartalma (R3). */
+    fun today(data: HomeData, today: LocalDate, startOfTodayMillis: Long): TodayPlan {
+        val overdue = data.liveTasks
+            .filter { it.repeat.type == RepeatType.ONCE && startDate(it.repeat) < today }
+            .map { occ(data, it, OccKind.DATED, startDate(it.repeat), overdue = true) }
+            .filter { !it.done }
+        val anytime = data.liveTasks
+            .filter { it.repeat.type == RepeatType.ANYTIME }
+            .map { occ(data, it, OccKind.ANYTIME, null) }
+            .filter { !it.done || it.doneAt >= startOfTodayMillis }
+        return TodayPlan(
+            overdue = sortOccs(overdue, data),
+            today = sortOccs(dated(data, today, today), data),
+            thisWeek = sortOccs(weekFlex(data, today.monday()), data),
+            anytime = sortOccs(anytime, data),
+        )
+    }
+
+    fun sortOccs(list: List<Occ>, data: HomeData): List<Occ> = list.sortedWith(
+        compareBy<Occ>({ it.done }, { it.date }, { data.member(it.assigneeId)?.name?.lowercase() ?: "￿" }, { it.task.title.lowercase() }),
+    )
+
+    /** Személyenkénti összesítés; az utolsó elem a „Bárki” vödör (R5). */
+    fun summarize(occs: List<Occ>, members: List<Member>): List<Load> {
+        val ids: List<String?> = members.map { it.id } + listOf(null)
+        return ids.map { id ->
+            val mine = occs.filter { it.assigneeId == id }
+            Load(
+                memberId = id,
+                total = mine.sumOf { it.minutes },
+                done = mine.filter { it.done }.sumOf { it.minutes },
+                count = mine.size,
+                doneCount = mine.count { it.done },
+            )
+        }
+    }
+
+    /**
+     * Javaslat a kiosztatlan, még nem kész (és nem múltbeli) alkalmak elosztására (R7):
+     * a leghosszabbtól haladva mindig a legkevésbé terhelt személy kapja.
+     */
+    fun autoDistribute(occs: List<Occ>, members: List<Member>, today: LocalDate): List<Pair<Occ, String>> {
+        if (members.isEmpty()) return emptyList()
+        val load = LinkedHashMap<String, Int>()
+        members.forEach { m -> load[m.id] = occs.filter { it.assigneeId == m.id }.sumOf { it.minutes } }
+        val todo = occs
+            .filter { it.assigneeId == null && !it.done }
+            .filter { it.kind != OccKind.DATED || it.date == null || it.date >= today }
+            .sortedWith(compareByDescending<Occ> { it.minutes }.thenBy { it.date }.thenBy { it.task.title })
+        return todo.map { o ->
+            val who = load.minByOrNull { it.value }!!.key
+            load[who] = load[who]!! + o.minutes
+            o to who
+        }
+    }
+
+    /** A következő bevásárlás alkalom a megadott naptól 14 napon belül (R9). */
+    fun nextShopping(data: HomeData, from: LocalDate): Occ? =
+        range(data, from, from.plusDays(13))
+            .filter { it.task.category == Category.SHOPPING && !it.done }
+            .minWithOrNull(compareBy<Occ> { if (it.kind == OccKind.WEEK) maxOf(it.date!!, from) else it.date }.thenBy { it.task.title })
+}
