@@ -3,8 +3,11 @@ package hu.rmz.hometodo.ui
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,9 +15,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -23,9 +28,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,32 +48,54 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import hu.rmz.hometodo.model.Category
+import hu.rmz.hometodo.model.DEFAULT_UNIT
 import hu.rmz.hometodo.model.HomeData
 import hu.rmz.hometodo.model.Hu
 import hu.rmz.hometodo.model.OccKind
 import hu.rmz.hometodo.model.Planner
 import hu.rmz.hometodo.model.ShopItem
+import hu.rmz.hometodo.model.ShopUnits
 import hu.rmz.hometodo.model.shopSuggestions
 
 fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
 
-/** Bevásárlólista (R8, R9). */
+const val GENERAL_STORE = "Általános"
+
+/** Bevásárlólista (R8, R9, R21, R22). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
-    var input by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var amount by rememberSaveable { mutableStateOf("") }
+    var unit by rememberSaveable { mutableStateOf(DEFAULT_UNIT) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<ShopItem?>(null) }
+    var newStore by remember { mutableStateOf(false) }
     val items = data.liveShopping
-    val open = items.filter { !it.bought }.sortedBy { it.name.lowercase() }
+    val stores = data.liveStores
+    val open = items.filter { !it.bought }
     val bought = items.filter { it.bought }.sortedByDescending { it.boughtAt }
     val suggestions = data.shopSuggestions()
     val next = Planner.nextShopping(data, app.today)
 
-    fun add() {
-        if (input.isNotBlank()) app.addShop(input)
-        input = ""
+    /** Felvétel a megadott üzletbe (null = Általános). A mennyiség kötelező (R21). */
+    fun add(storeId: String?) {
+        val (parsedName, parsedAmount, parsedUnit) = Hu.parseShopInput(name)
+        val n = if (amount.isBlank() && parsedAmount != null) parsedName else name.trim()
+        val a = if (amount.isBlank()) parsedAmount else Hu.parseAmount(amount)
+        val u = if (amount.isBlank() && parsedUnit != null) parsedUnit else unit
+        error = when {
+            n.isBlank() -> "Mit kell venni?"
+            a == null -> "A mennyiség kötelező (pozitív szám)."
+            else -> null
+        }
+        if (error != null) return
+        app.addShop(n, a!!, u, storeId)
+        name = ""; amount = ""; unit = DEFAULT_UNIT
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
@@ -97,28 +127,68 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
             }
         }
         item(key = "input") {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("pl. 2 kg alma") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { add() }),
-                    modifier = Modifier.weight(1f).testTag("shopInput"),
-                )
-                Spacer(Modifier.padding(4.dp))
-                FilledIconButton(onClick = { add() }, modifier = Modifier.testTag("shopAdd")) { Icon(AppIcons.Add, "Hozzáadás") }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it; error = null },
+                        placeholder = { Text("Mit kell venni?") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1f).testTag("shopName"),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedTextField(
+                        value = amount,
+                        onValueChange = { v -> amount = v.filter { it.isDigit() || it == ',' || it == '.' }.take(7); error = null },
+                        label = { Text("Menny.") },
+                        singleLine = true,
+                        isError = error != null && amount.isBlank(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { add(null) }),
+                        modifier = Modifier.width(96.dp).testTag("shopAmount"),
+                    )
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (ShopUnits + listOfNotNull(unit.takeIf { it !in ShopUnits })).forEach { u ->
+                        FilterChip(selected = unit == u, onClick = { unit = u }, label = { Text(u) }, modifier = Modifier.testTag("unit:$u"))
+                    }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("shopError")) }
+                Text("Hová kerüljön? Egy érintés, és felkerül a listára:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (s in stores) {
+                        FilledTonalButton(onClick = { add(s.id) }, modifier = Modifier.testTag("addTo:${s.name}")) { Text(s.name) }
+                    }
+                    OutlinedButton(onClick = { add(null) }, modifier = Modifier.testTag("addTo:$GENERAL_STORE")) { Text(GENERAL_STORE) }
+                    TextButton(onClick = { newStore = true }, modifier = Modifier.testTag("newStore")) { Text("+ Új üzlet") }
+                }
             }
         }
         if (suggestions.isNotEmpty()) item(key = "sugg") {
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(suggestions) { s -> AssistChip(onClick = { app.store.edit { addShop(s, "", app.me) } }, label = { Text("+ $s") }) }
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(suggestions, key = { it.id }) { s ->
+                    AssistChip(onClick = {
+                        name = s.name
+                        amount = s.amount?.let { Hu.amount(it, "") } ?: ""
+                        unit = s.unit.ifBlank { DEFAULT_UNIT }
+                        error = null
+                    }, label = { Text("+ ${s.name}") })
+                }
             }
         }
-        item(key = "h-open") { SectionTitle("Megvenni", "${open.size} tétel") }
-        if (open.isEmpty()) item(key = "e-open") { EmptyHint("A lista üres.") }
-        items(open, key = { it.id }) { ShopRow(app, it, data, onEdit = { editing = it }) }
+        if (open.isEmpty()) {
+            item(key = "h-open") { SectionTitle("Megvenni", "0 tétel") }
+            item(key = "e-open") { EmptyHint("A lista üres.") }
+        }
+        // Üzletenként csoportosítva, a végén az Általános.
+        val groups = stores.map { it.id to it.name } + listOf<Pair<String?, String>>(null to GENERAL_STORE)
+        for ((sid, sname) in groups) {
+            val list = open.filter { (if (data.store(it.storeId) == null) null else it.storeId) == sid }.sortedBy { it.name.lowercase() }
+            if (list.isEmpty()) continue
+            item(key = "h-store:$sid") { SectionTitle("🏬 $sname", "${list.size} tétel", Modifier.testTag("storeGroup:$sname")) }
+            items(list, key = { it.id }) { ShopRow(app, it, data, onEdit = { editing = it }) }
+        }
         if (bought.isNotEmpty()) {
             item(key = "h-bought") {
                 Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -131,27 +201,8 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
         item(key = "pad") { Spacer(Modifier.height(88.dp)) }
     }
 
-    editing?.let { item ->
-        var name by remember(item.id) { mutableStateOf(item.name) }
-        var qty by remember(item.id) { mutableStateOf(item.qty) }
-        AlertDialog(
-            onDismissRequest = { editing = null },
-            title = { Text("Tétel") },
-            text = {
-                Column {
-                    OutlinedTextField(name, { name = it }, label = { Text("Név") }, singleLine = true)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(qty, { qty = it }, label = { Text("Mennyiség") }, singleLine = true)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { if (name.isNotBlank()) app.store.edit { updateShop(item.id, name, qty) }; editing = null }) { Text("Mentés") }
-            },
-            dismissButton = {
-                TextButton(onClick = { app.store.edit { deleteShop(item.id) }; editing = null }) { Text("Törlés", color = MaterialTheme.colorScheme.error) }
-            },
-        )
-    }
+    editing?.let { item -> ShopItemDialog(app, data, item) { editing = null } }
+    if (newStore) StoreNameDialog("Új üzlet", "", onDone = { newStore = false }) { n -> app.store.edit { addStore(n) } }
 }
 
 @Composable
@@ -169,11 +220,73 @@ private fun ShopRow(app: AppState, item: ShopItem, data: HomeData, onEdit: () ->
                 color = if (item.bought) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
             val meta = listOfNotNull(
-                item.qty.takeIf { it.isNotBlank() },
+                item.qtyText.takeIf { it.isNotBlank() },
+                if (item.bought) data.store(item.storeId)?.name else null,
                 if (item.bought) data.member(item.boughtBy)?.let { "megvette: ${it.name}" } else data.member(item.addedBy)?.let { "felírta: ${it.name}" },
             ).joinToString(" · ")
             if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         IconButton(onClick = { app.store.edit { deleteShop(item.id) } }) { Icon(AppIcons.Close, "Törlés") }
     }
+}
+
+/** Tétel szerkesztése: név, kötelező mennyiség, mértékegység, üzlet. */
+@Composable
+private fun ShopItemDialog(app: AppState, data: HomeData, item: ShopItem, onDone: () -> Unit) {
+    val legacy = remember(item.id) { if (item.amount == null) Hu.parseShopInput("${item.qty} x") else null }
+    var name by remember(item.id) { mutableStateOf(item.name) }
+    var amount by remember(item.id) { mutableStateOf((item.amount ?: legacy?.second)?.let { Hu.amount(it, "") } ?: "") }
+    var unit by remember(item.id) { mutableStateOf(item.unit.ifBlank { legacy?.third ?: DEFAULT_UNIT }) }
+    var storeId by remember(item.id) { mutableStateOf(data.store(item.storeId)?.id) }
+    val a = Hu.parseAmount(amount)
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Tétel") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Név") }, singleLine = true)
+                OutlinedTextField(
+                    amount, { v -> amount = v.filter { it.isDigit() || it == ',' || it == '.' }.take(7) }, label = { Text("Mennyiség (kötelező)") }, singleLine = true,
+                    isError = a == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                )
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (ShopUnits + listOfNotNull(unit.takeIf { it !in ShopUnits })).forEach { u -> FilterChip(selected = unit == u, onClick = { unit = u }, label = { Text(u) }) }
+                }
+                Text("Üzlet", style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    data.liveStores.forEach { s -> FilterChip(selected = storeId == s.id, onClick = { storeId = s.id }, label = { Text(s.name) }) }
+                    FilterChip(selected = storeId == null, onClick = { storeId = null }, label = { Text(GENERAL_STORE) })
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank() && a != null, onClick = {
+                app.store.edit { updateShop(item.id, name, a!!, unit, storeId) }
+                onDone()
+            }) { Text("Mentés") }
+        },
+        dismissButton = {
+            TextButton(onClick = { app.store.edit { deleteShop(item.id) }; onDone() }) { Text("Törlés", color = MaterialTheme.colorScheme.error) }
+        },
+    )
+}
+
+@Composable
+fun StoreNameDialog(title: String, initial: String, onDone: () -> Unit, onDelete: (() -> Unit)? = null, onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                name, { name = it }, label = { Text("Üzlet neve") }, singleLine = true, modifier = Modifier.testTag("storeName"),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            )
+        },
+        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name); onDone() }, modifier = Modifier.testTag("storeSave")) { Text("Mentés") } },
+        dismissButton = {
+            if (onDelete != null) TextButton(onClick = { onDelete(); onDone() }) { Text("Törlés", color = MaterialTheme.colorScheme.error) }
+            else TextButton(onClick = onDone) { Text("Mégse") }
+        },
+    )
 }

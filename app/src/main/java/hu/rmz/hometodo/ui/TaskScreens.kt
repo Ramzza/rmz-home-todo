@@ -37,6 +37,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +48,12 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import hu.rmz.hometodo.model.Category
+import hu.rmz.hometodo.model.FreqGroup
+import hu.rmz.hometodo.model.OccKind
+import hu.rmz.hometodo.model.PRIORITY_DEFAULT
+import hu.rmz.hometodo.model.PRIORITY_HIGHEST
+import hu.rmz.hometodo.model.PRIORITY_LOWEST
+import hu.rmz.hometodo.model.groupByFrequency
 import hu.rmz.hometodo.model.HomeData
 import hu.rmz.hometodo.model.Hu
 import hu.rmz.hometodo.model.Planner
@@ -56,34 +65,72 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-/** Az összes feladat kategóriánként (R1). */
+/** Az összes feladat gyakoriság (alapból) vagy kategória szerint; az egyszeriek külön (R1, R17). */
 @Composable
 fun TasksScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
     val tasks = data.liveTasks
+    var byCategory by rememberSaveable { mutableStateOf(false) }
+    var showDoneOnce by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
+        item(key = "mode") {
+            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = !byCategory, onClick = { byCategory = false }, label = { Text("Gyakoriság szerint") }, modifier = Modifier.testTag("byFreq"))
+                FilterChip(selected = byCategory, onClick = { byCategory = true }, label = { Text("Kategória szerint") }, modifier = Modifier.testTag("byCategory"))
+            }
+        }
         if (tasks.isEmpty()) item { EmptyHint("Még nincs feladat. Vegyél fel egyet a + gombbal.") }
-        for (cat in Category.entries) {
-            val list = tasks.filter { it.category == cat }.sortedBy { it.title.lowercase() }
-            if (list.isEmpty()) continue
-            item(key = "h:$cat") { SectionTitle("${cat.emoji} ${cat.label}", "${list.size} db") }
-            items(list, key = { it.id }) { t ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { app.open(Overlay.EditTask(t.id)) }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("task:${t.title}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(t.title, style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            listOf(Hu.repeat(t.repeat), Hu.minutes(t.minutes)).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+        if (byCategory) {
+            for (cat in Category.entries) {
+                val list = tasks.filter { it.category == cat }.sortedWith(compareBy({ it.prio }, { it.title.lowercase() }))
+                if (list.isEmpty()) continue
+                item(key = "h:$cat") { SectionTitle("${cat.emoji} ${cat.label}", "${list.size} db") }
+                items(list, key = { it.id }) { TaskRow(app, data, it) }
+            }
+        } else {
+            for ((g, list) in groupByFrequency(tasks)) {
+                if (g == FreqGroup.ONCE) {
+                    val (done, open) = list.partition { Planner.occ(data, it, OccKind.DATED, Planner.startDate(it.repeat)).done }
+                    item(key = "h:once") {
+                        SectionTitle("📅 ${g.label}", "${open.size} nyitott", Modifier.testTag("group:${g.name}"))
                     }
-                    MemberBadge(data.member(t.assigneeId))
+                    if (open.isEmpty()) item(key = "e:once") { EmptyHint("Nincs nyitott egyszeri teendő.") }
+                    items(open, key = { it.id }) { TaskRow(app, data, it, showOnceDate = true) }
+                    if (done.isNotEmpty()) {
+                        item(key = "h:once-done") {
+                            TextButton(onClick = { showDoneOnce = !showDoneOnce }, modifier = Modifier.padding(horizontal = 8.dp).testTag("onceDone")) {
+                                Text((if (showDoneOnce) "▾ " else "▸ ") + "Elvégzett egyszeriek (${done.size})")
+                            }
+                        }
+                        if (showDoneOnce) items(done.sortedByDescending { Planner.startDate(it.repeat) }, key = { it.id }) { TaskRow(app, data, it, showOnceDate = true, dim = true) }
+                    }
+                } else {
+                    item(key = "h:${g.name}") { SectionTitle("↻ ${g.label}", "${list.size} db", Modifier.testTag("group:${g.name}")) }
+                    items(list, key = { it.id }) { TaskRow(app, data, it) }
                 }
             }
         }
         item { Spacer(Modifier.height(88.dp)) }
+    }
+}
+
+@Composable
+private fun TaskRow(app: AppState, data: HomeData, t: TaskDef, showOnceDate: Boolean = false, dim: Boolean = false) {
+    Row(
+        Modifier.fillMaxWidth().clickable { app.open(Overlay.EditTask(t.id)) }.alpha(if (dim) 0.6f else 1f)
+            .padding(horizontal = 16.dp, vertical = 10.dp).testTag("task:${t.title}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PriorityTag(t.prio)
+        Column(Modifier.weight(1f)) {
+            Text(t.title, style = MaterialTheme.typography.bodyLarge)
+            val repeat = if (t.repeat.type == RepeatType.ONCE && showOnceDate) Hu.dayName(Planner.startDate(t.repeat)) + ", " + Hu.short(Planner.startDate(t.repeat)) else Hu.repeat(t.repeat)
+            Text(
+                listOfNotNull(t.category.emoji.takeIf { t.category != Category.CHORE }, repeat, Hu.minutes(t.minutes)).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        MemberBadge(data.member(t.assigneeId))
     }
 }
 
@@ -95,17 +142,20 @@ private fun Long.utcToDate(): LocalDate = Instant.ofEpochMilli(this).atZone(Zone
 @Composable
 fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
     val existing = overlay.id?.let { data.tasks[it] }?.takeIf { !it.deleted }
+    /** Az alapértékek forrása: a szerkesztett feladat, vagy másolásnál a minta (R17). */
+    val src = existing ?: overlay.copyOf?.let { data.tasks[it] }
     val today = app.today
-    var title by remember { mutableStateOf(existing?.title ?: "") }
-    var category by remember { mutableStateOf(existing?.category ?: overlay.category ?: Category.CHORE) }
-    var assignee by remember { mutableStateOf(existing?.assigneeId ?: if (existing == null) app.me else null) }
-    var minutes by remember { mutableStateOf((existing?.minutes ?: 15).toString()) }
-    var type by remember { mutableStateOf(existing?.repeat?.type ?: RepeatType.ONCE) }
-    var start by remember { mutableStateOf(existing?.let { Planner.startDate(it.repeat) } ?: overlay.date ?: today) }
-    var interval by remember { mutableStateOf((existing?.repeat?.interval ?: 1).toString()) }
-    var days by remember { mutableStateOf(existing?.repeat?.days?.toSet() ?: setOf(start.dayOfWeek.value)) }
-    var dayOfMonth by remember { mutableStateOf((existing?.repeat?.dayOfMonth ?: start.dayOfMonth).toString()) }
-    var notes by remember { mutableStateOf(existing?.notes ?: "") }
+    var title by remember { mutableStateOf(src?.title ?: "") }
+    var category by remember { mutableStateOf(src?.category ?: overlay.category ?: Category.CHORE) }
+    var assignee by remember { mutableStateOf(if (src != null) src.assigneeId else app.me) }
+    var minutes by remember { mutableStateOf((src?.minutes ?: 15).toString()) }
+    var priority by remember { mutableStateOf(src?.prio ?: PRIORITY_DEFAULT) }
+    var type by remember { mutableStateOf(src?.repeat?.type ?: RepeatType.ONCE) }
+    var start by remember { mutableStateOf(src?.let { Planner.startDate(it.repeat) } ?: overlay.date ?: today) }
+    var interval by remember { mutableStateOf((src?.repeat?.interval ?: 1).toString()) }
+    var days by remember { mutableStateOf(src?.repeat?.days?.toSet() ?: setOf(start.dayOfWeek.value)) }
+    var dayOfMonth by remember { mutableStateOf((src?.repeat?.dayOfMonth ?: start.dayOfMonth).toString()) }
+    var notes by remember { mutableStateOf(src?.notes ?: "") }
     var pickDate by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -123,14 +173,24 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
             dayOfMonth = if (type == RepeatType.MONTHLY) dayOfMonth.toIntOrNull()?.coerceIn(1, 31) ?: start.dayOfMonth else 1,
         )
         return (existing ?: TaskDef(newId(), title, repeat = repeat)).copy(
-            title = title, category = category, assigneeId = assignee, minutes = minutes.toIntOrNull() ?: 0, repeat = repeat, notes = notes.trim(),
+            title = title, category = category, assigneeId = assignee, minutes = minutes.toIntOrNull() ?: 0, repeat = repeat, notes = notes.trim(), priority = priority,
         )
     }
 
     Scaffold(
         topBar = {
-            AppBar(if (existing == null) "Új feladat" else "Feladat szerkesztése", onBack = close) {
-                if (existing != null) IconButton(onClick = { confirmDelete = true }) { Icon(AppIcons.Delete, "Törlés") }
+            val heading = when {
+                existing != null -> "Feladat szerkesztése"
+                src != null -> "Új feladat (másolat)"
+                else -> "Új feladat"
+            }
+            AppBar(heading, onBack = close) {
+                if (existing != null) {
+                    IconButton(onClick = { app.close(overlay); app.open(Overlay.EditTask(null, copyOf = existing.id)) }, modifier = Modifier.testTag("copy")) {
+                        Icon(AppIcons.Copy, "Másolat készítése")
+                    }
+                    IconButton(onClick = { confirmDelete = true }) { Icon(AppIcons.Delete, "Törlés") }
+                }
             }
         },
     ) { pad ->
@@ -146,6 +206,17 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
             Label("Kategória")
             ChipRow {
                 Category.entries.forEach { c -> FilterChip(selected = category == c, onClick = { category = c }, label = { Text("${c.emoji} ${c.label}") }) }
+            }
+            if (src != null && existing == null) Hint("Másolat: módosítsd, amit kell (pl. a napot vagy a felelőst), majd mentsd. Az eredeti feladat nem változik.")
+            Label("Prioritás (1 = legfontosabb, 5 = ráér)")
+            ChipRow {
+                (PRIORITY_HIGHEST..PRIORITY_LOWEST).forEach { p ->
+                    FilterChip(
+                        selected = priority == p, onClick = { priority = p },
+                        label = { Text("$p", color = if (priority == p) MaterialTheme.colorScheme.onSurface else priorityColor(p), fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.testTag("prio:$p"),
+                    )
+                }
             }
             Label("Ki csinálja?")
             MemberPicker(data.liveMembers, assignee, onSelect = { assignee = it })

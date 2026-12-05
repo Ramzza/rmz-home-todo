@@ -6,10 +6,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import hu.rmz.hometodo.AppContainer
+import hu.rmz.hometodo.model.Backup
 import hu.rmz.hometodo.model.Category
 import hu.rmz.hometodo.model.HomeData
 import hu.rmz.hometodo.model.Occ
 import hu.rmz.hometodo.model.Planner
+import hu.rmz.hometodo.model.RecKind
+import hu.rmz.hometodo.model.Stats
 import hu.rmz.hometodo.model.Repeat
 import hu.rmz.hometodo.model.RepeatType
 import hu.rmz.hometodo.model.TaskDef
@@ -19,11 +22,13 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
 
-enum class Tab(val label: String) { TODAY("Ma"), WEEK("Hét"), SHOPPING("Bevásárlás"), TASKS("Feladatok") }
+enum class Tab(val label: String) { TODAY("Ma"), WEEK("Hét"), SHOPPING("Bevásárlás"), TASKS("Feladatok"), STATS("Kimutatás") }
 
 sealed interface Overlay {
-    data class EditTask(val id: String?, val category: Category? = null, val date: LocalDate? = null) : Overlay
+    /** @param copyOf ha meg van adva, új feladat ennek a mintájára (R17). */
+    data class EditTask(val id: String?, val category: Category? = null, val date: LocalDate? = null, val copyOf: String? = null) : Overlay
     data object Settings : Overlay
+    data object Conflicts : Overlay
     data object PairHost : Overlay
     data object PairJoin : Overlay
 }
@@ -53,6 +58,7 @@ class AppState(
     var who by mutableStateOf<Who>(Who.All)
     var weekOffset by mutableIntStateOf(0)
     var rolling by mutableStateOf(false)
+    var statsWeekOffset by mutableIntStateOf(0)
     /** A részletező lapon mutatott alkalom. */
     var sheet by mutableStateOf<Occ?>(null)
 
@@ -60,7 +66,8 @@ class AppState(
 
     fun refreshToday() { today = clockToday() }
 
-    val startOfToday: Long get() = today.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val startOfToday: Long get() = today.atStartOfDay(zone).toInstant().toEpochMilli()
+    val zone: ZoneId get() = ZoneId.systemDefault()
 
     fun open(o: Overlay) { overlays += o }
     fun back(): Boolean = if (overlays.isNotEmpty()) { overlays.removeAt(overlays.lastIndex); true } else false
@@ -85,15 +92,54 @@ class AppState(
     fun saveTask(t: TaskDef) = store.edit { saveTask(t) }
     fun deleteTask(id: String) = store.edit { deleteTask(id) }
 
-    fun autoDistribute(occs: List<Occ>): Int {
-        val plan = Planner.autoDistribute(occs, store.data.value.liveMembers, today)
+    fun setDoneBy(o: Occ, memberId: String?) = store.edit { setDoneBy(o.key, memberId) }
+
+    /**
+     * A kiosztatlan alkalmak elosztása; ha be van kapcsolva, a múltbeli lezárt hetek
+     * többletmunkáját is beszámítja (R7, R20).
+     */
+    fun autoDistribute(occs: List<Occ>, weekStart: LocalDate): Int {
+        val data = store.data.value
+        val carry = Stats.carry(data, data.liveMembers, weekStart, config.value.value.balanceWeeks, zone)
+        val plan = Planner.autoDistribute(occs, data.liveMembers, today, carry)
         if (plan.isNotEmpty()) store.edit { plan.forEach { (o, m) -> assign(o, m) } }
         return plan.size
     }
 
-    fun addShop(text: String) {
-        val (qty, name) = hu.rmz.hometodo.model.Hu.parseShop(text)
-        store.edit { addShop(name, qty, me) }
+    fun setBalanceWeeks(weeks: Int) = config.update { it.copy(balanceWeeks = weeks.coerceIn(0, 52)) }
+
+    /** Bevásárlólista tétel kötelező mennyiséggel és választott üzlettel (R21, R22). */
+    fun addShop(name: String, amount: Double, unit: String, storeId: String?): Boolean {
+        var id: String? = null
+        store.edit { id = addShop(name, amount, unit, storeId, me) }
+        return id != null
+    }
+
+    fun resolve(kind: RecKind, id: String, useOther: Boolean) = store.edit { resolve(kind, id, useOther) }
+
+    /** Olvasható biztonsági mentés (R23). */
+    fun backupJson(): String = Backup.encode(store.data.value, c.appVersion, System.currentTimeMillis())
+
+    /** Mentés betöltése összefésüléssel. @return felhasználónak szóló üzenet. */
+    fun importBackup(text: String): String {
+        val loaded = Backup.decode(text)
+        val changed = store.mergeRemote(loaded.data)
+        if (changed) sync.syncNow()
+        val note = if (loaded.newer) " (Újabb verzióból származik: az itt ismeretlen részek kimaradtak.)" else ""
+        return (if (changed) "Mentés betöltve, az adatok összefésülve." else "Nem volt új adat a mentésben.") + note
+    }
+
+    /** Új telefon: háztartás létrehozása egy mentés adataiból (pl. újratelepítés után). */
+    fun restoreHousehold(text: String): String {
+        val loaded = Backup.decode(text)
+        config.setHousehold(Household.create())
+        store.mergeRemote(loaded.data)
+        store.seedDefaults()
+        setMe(null)
+        sync.householdChanged()
+        onServiceSettingsChanged()
+        open(Overlay.Settings)
+        return "Visszaállítva. Válaszd ki, ki vagy ezen a telefonon, majd párosítsd a másik telefont."
     }
 
     fun setMe(id: String?) = config.update { it.copy(myMemberId = id) }
@@ -134,11 +180,11 @@ fun sampleTasks(today: LocalDate, me: String?, partner: String?): List<TaskDef> 
     val s = today.toString()
     val sat = today.with(java.time.temporal.TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY)).toString()
     return listOf(
-        TaskDef(newId(), "Mosogatás / mosogatógép", Category.CHORE, me, 15, Repeat(RepeatType.DAILY, s)),
+        TaskDef(newId(), "Mosogatás / mosogatógép", Category.CHORE, me, 15, Repeat(RepeatType.DAILY, s), priority = 2),
         TaskDef(newId(), "Szemét levitele", Category.CHORE, partner ?: me, 5, Repeat(RepeatType.WEEKLY, s, days = listOf(1, 4))),
         TaskDef(newId(), "Porszívózás", Category.CHORE, null, 40, Repeat(RepeatType.WEEKLY_ANY, s)),
         TaskDef(newId(), "Ágyneműcsere", Category.CHORE, null, 20, Repeat(RepeatType.WEEKLY_ANY, s, interval = 2)),
-        TaskDef(newId(), "Nagybevásárlás", Category.SHOPPING, partner ?: me, 60, Repeat(RepeatType.WEEKLY, sat, days = listOf(6))),
+        TaskDef(newId(), "Nagybevásárlás", Category.SHOPPING, partner ?: me, 60, Repeat(RepeatType.WEEKLY, sat, days = listOf(6)), priority = 2),
         TaskDef(newId(), "Növények locsolása", Category.CHORE, me, 10, Repeat(RepeatType.WEEKLY, s, days = listOf(3, 7))),
     )
 }

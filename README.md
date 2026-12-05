@@ -6,12 +6,16 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 
 ## Mit tud
 
-- **Ma:** a mai teendők, a lejárt egyszeriek, az e heti „bármikor” teendők és a határidő nélküli célok. Egy érintéssel kipipálható, és az alkalmazás rögzíti, ki végezte el.
+- **Ma:** a mai teendők, a lejárt egyszeriek, az e heti „bármikor” teendők és a határidő nélküli célok. Egy érintéssel kipipálható, és az alkalmazás rögzíti, ki végezte el (utólag javítható).
+- **Prioritás:** 1-től 5-ig (1 = legfontosabb), színkóddal; a listák napon belül eszerint rendeznek.
+- **Feladatok:** gyakoriság szerint csoportosítva, az egyszeri teendők külön (az elvégzettek összecsukva), vagy kategória szerint. Bármely feladat lemásolható.
 - **Hét:** naptári hét vagy a következő 7 nap, napokra bontva és lapozhatóan.
 - **Terhelés:** személyenként az összes idő, a kész és a hátralévő idő percben. A kiosztatlan („Bárki”) teendőket egy gombbal kiegyenlítve lehet szétosztani.
 - **Alkalmankénti átosztás:** egy ismétlődő teendő egyetlen alkalma átadható a másiknak (pl. „ma te főzöl”), a többi alkalom nem változik.
 - **Ismétlődés:** egyszeri, bármikor, naponta, N naponta, hetente kiválasztott napokon (N hetente), hetente egyszer bármikor, havonta.
-- **Bevásárlólista:** gyors felvétel mennyiséggel („2 kg alma”) és javaslatok a korábbi tételekből. A *Bevásárlás* kategóriájú feladatok mutatják a lista tételszámát, a lista pedig a következő bevásárlás napját és felelősét.
+- **Bevásárlólista:** kötelező mennyiség és mértékegység (alapból db). A beírás után egy érintéssel a kívánt üzletbe kerül (Emag, Lidl, DM, Penny, Piac, Kávé, vagy saját); üzlet nélkül az „Általános” csoportba. Javaslatok a korábbi tételekből. A *Bevásárlás* kategóriájú feladatok mutatják a lista tételszámát, a lista pedig a következő bevásárlás napját és felelősét.
+- **Kimutatás:** hetente ki mennyit végzett el (darab, idő), heti összevetés és az elmúlt hetek egyenlege. Az automatikus elosztás ezt beszámítja, így hosszabb távon is kiegyenlítődik a terhelés.
+- **Biztonsági mentés:** olvasható JSON fájlba, ami újabb verzióba vagy újratelepítés után betölthető.
 
 ## Szinkron és biztonság
 
@@ -20,10 +24,18 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 | Szállítás | TCP a helyi hálózaton (alapból a 47821-es port). Felderítés mDNS/NSD-vel (`_rmzhome._tcp`), tartalékként kézi IP-cím. |
 | Párosítás | ECDH P-256 kulcscsere. Mindkét telefonon megjelenik egy 6 jegyű ellenőrző kód. A háztartás 256 bites kulcsa csak akkor kerül át, ha a meglévő telefonon jóváhagyták, és az új telefon is csak saját jóváhagyás után fogadja el. Közbeékelődő támadásnál a két kód eltér. |
 | Titkosítás | Minden üzenet gzip + AES-256-GCM. A hitelesített adat tartalmazza az irányt és a háztartás azonosítóját, így rossz kulccsal semmi nem olvasható és semmi nem íródik. |
-| Ütközések | Rekordonként last-writer-wins, hibrid logikai órával. A visszajátszott régi üzenet ártalmatlan, mert az összefésülés idempotens. |
+| Ütközések | Rekordonkénti verzióvektor és hibrid logikai óra. Ha ugyanazt a bejegyzést mindkét telefonon egymástól függetlenül módosították, mindkettőn figyelmeztetés jelenik meg, és bármelyiken feloldható (két egyidejű feloldás közül az előbbi számít). Egyébként a későbbi módosítás nyer. A visszajátszott régi üzenet ártalmatlan, mert az összefésülés idempotens. |
 | Kulcstárolás | Android Keystore-ral titkosítva. Felhőmentés és eszközátvitel kikapcsolva. |
 | Háttér | Előtérszolgáltatás (`connectedDevice`, alacsony prioritású értesítéssel), így a másik telefon akkor is eléri, ha az alkalmazás zárva van. Kikapcsolható. Módosítás után ~1,5 másodperccel szinkronizál, és 10 percenként is. |
 | Tartalék | Titkosított exportfájl (`.rmzhome`), ami bármilyen csatornán (pl. Signalon) átküldhető. Csak párosított telefon tudja megnyitni. |
+| Mentés | Olvasható JSON (`Beállítások → Biztonsági mentés`), nem titkosított. Betöltéskor összefésül, így az azóta történt módosítások nem vesznek el. Új telefonon az első képernyőn „Visszaállítás mentésből”. |
+
+## Verziók közötti kompatibilitás
+
+- Minden új mezőnek van alapértéke, ezért az új verzió beolvassa a régiek adatfájlját, mentését és szinkronüzenetét.
+- Az ismeretlen mezőket és értékeket az alkalmazás átugorja, így egy újabb verzió mentése is betölthető (a csak ott létező részek nélkül), és eltérő verziójú telefonok is szinkronizálnak. A régebbi verziójú telefonon végzett módosításoknál nincs ütközésfigyelés, ott a későbbi nyer.
+- Frissítés utáni első indításkor az alkalmazás másolatot készít a régi adatfájlról (`home.v<verzió>.bak.json`), az olvashatatlan adatfájlt pedig félreteszi (`home.broken-<idő>.json`), és nem írja felül.
+- Szabály a fejlesztéshez: új mező csak alapértékkel kerülhet be, meglévő mezőt nem szabad átnevezni vagy más jelentéssel használni, és a `Backup.VERSION` csak akkor nő, ha a régi olvasó már nem értené a mentést.
 
 Korlát: a szinkronhoz mindkét telefonnak ugyanazon a hálózaton kell lennie. Ami közben változik, azt a telefonok a következő találkozáskor fésülik össze, adatvesztés nélkül.
 
@@ -49,9 +61,11 @@ A release APK a debug kulccsal van aláírva, így közvetlenül telepíthető (
 ## Felépítés
 
 - `model/` – tiszta Kotlin:
-  - `Models`: rekordok és időbélyeg
-  - `Merge`: CRDT összefésülés és hibrid óra
-  - `Planner`: alkalmak, összesítés és elosztás
+  - `Models`: rekordok, időbélyeg és verzióvektor
+  - `Merge`: CRDT összefésülés, ütközésfelismerés és hibrid óra
+  - `Conflicts`: a feloldatlan ütközések listája
+  - `Planner`: alkalmak, összesítés, elosztás, csoportosítás és kimutatás (`Stats`)
+  - `Backup`: olvasható, verziózott mentés
   - `HomeStore`: szálbiztos állapot és műveletek
   - `Format`: magyar szövegek
 - `sync/` – tiszta Kotlin:

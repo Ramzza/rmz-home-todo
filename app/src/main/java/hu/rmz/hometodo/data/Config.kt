@@ -31,6 +31,10 @@ data class LocalConfig(
     val keyWrapped: Boolean = false,
     val backgroundSync: Boolean = true,
     val peers: Map<String, KnownPeer> = emptyMap(),
+    /** Az alkalmazás verziókódja, amely utoljára írta az adatfájlt (frissítés előtti mentéshez, R23). */
+    val dataVersion: Long = 0,
+    /** Az automatikus elosztás hány lezárt hetet vegyen figyelembe (0 = egyet sem, R20). */
+    val balanceWeeks: Int = 4,
 )
 
 /** A háztartás kulcsának védelme. */
@@ -78,7 +82,8 @@ class KeystoreProtector(private val alias: String = "rmz-home-todo-household") :
     }
 }
 
-val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = false }
+/** Helyi fájlokhoz. Az ismeretlen mezők és értékek átugrása miatt egy újabb verzió adata is beolvasható (R23). */
+val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; encodeDefaults = true; explicitNulls = false; prettyPrint = false }
 
 /** Atomikus fájlírás: ideiglenes fájlba, majd átnevezés. */
 fun File.writeAtomic(text: String) {

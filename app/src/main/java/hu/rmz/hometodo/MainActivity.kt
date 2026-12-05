@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
@@ -34,7 +35,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import hu.rmz.hometodo.data.SyncService
 import hu.rmz.hometodo.model.Hu
+import hu.rmz.hometodo.model.conflicts
 import hu.rmz.hometodo.ui.AppBar
+import hu.rmz.hometodo.ui.ConflictBanner
+import hu.rmz.hometodo.ui.ConflictsScreen
+import hu.rmz.hometodo.ui.StatsScreen
 import hu.rmz.hometodo.ui.AppIcons
 import hu.rmz.hometodo.ui.AppState
 import hu.rmz.hometodo.ui.HomeTheme
@@ -120,6 +125,25 @@ fun AppRoot(app: AppState) {
             toast(ctx, msg)
         }
     }
+    // Olvasható biztonsági mentés (R23).
+    val backupSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            val msg = runCatching {
+                ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(app.backupJson().toByteArray()) }
+                "Mentés elkészült."
+            }.getOrElse { it.message ?: "Sikertelen mentés" }
+            toast(ctx, msg)
+        }
+    }
+    fun readText(uri: android.net.Uri) = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
+    val backupOpenLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) toast(ctx, runCatching { app.importBackup(readText(uri)) }.getOrElse { it.message ?: "Sikertelen betöltés" })
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) toast(ctx, runCatching { app.restoreHousehold(readText(uri)) }.getOrElse { it.message ?: "Sikertelen visszaállítás" })
+    }
+    val backupName = { "otthoni-teendok-mentes-${LocalDate.now()}.json" }
+
     val onExport = {
         runCatching {
             val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
@@ -142,12 +166,17 @@ fun AppRoot(app: AppState) {
 
     val overlay = app.overlays.lastOrNull()
     if (cfg.householdId == null && overlay == null) {
-        SetupScreen(app)
+        SetupScreen(app, onRestore = { restoreLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream")) })
         return
     }
     when (overlay) {
         is Overlay.EditTask -> key(overlay) { TaskEditor(app, data, overlay) }
-        Overlay.Settings -> SettingsScreen(app, data, onExport, onImport = { importLauncher.launch(arrayOf("*/*")) })
+        Overlay.Settings -> SettingsScreen(
+            app, data, onExport, onImport = { importLauncher.launch(arrayOf("*/*")) },
+            onBackup = { backupSaveLauncher.launch(backupName()) },
+            onRestore = { backupOpenLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
+        )
+        Overlay.Conflicts -> ConflictsScreen(app, data)
         Overlay.PairHost -> PairHostScreen(app)
         Overlay.PairJoin -> PairJoinScreen(app, data)
         null -> MainScaffold(app, data, syncing = status.busy)
@@ -162,10 +191,13 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
         Tab.WEEK -> "Heti terv"
         Tab.SHOPPING -> "Bevásárlólista"
         Tab.TASKS -> "Minden feladat"
+        Tab.STATS -> "Kimutatás"
     }
+    val conflicts = data.conflicts().size
     val subtitle = if (app.tab == Tab.TODAY) Hu.long(app.today).replaceFirstChar { it.uppercase() } else null
     Scaffold(
         topBar = {
+            Column {
             AppBar(title, subtitle) {
                 IconButton(onClick = { app.sync.syncNow() }) {
                     Box(contentAlignment = Alignment.Center) {
@@ -175,10 +207,12 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
                 }
                 IconButton(onClick = { app.open(Overlay.Settings) }, modifier = Modifier.testTag("settings")) { Icon(AppIcons.Settings, "Beállítások") }
             }
+            if (conflicts > 0) ConflictBanner(conflicts) { app.open(Overlay.Conflicts) }
+            }
         },
         bottomBar = {
             NavigationBar {
-                val icons = mapOf(Tab.TODAY to AppIcons.Today, Tab.WEEK to AppIcons.Week, Tab.SHOPPING to AppIcons.Cart, Tab.TASKS to AppIcons.List)
+                val icons = mapOf(Tab.TODAY to AppIcons.Today, Tab.WEEK to AppIcons.Week, Tab.SHOPPING to AppIcons.Cart, Tab.TASKS to AppIcons.List, Tab.STATS to AppIcons.Stats)
                 for (t in Tab.entries) {
                     NavigationBarItem(
                         selected = app.tab == t,
@@ -191,7 +225,7 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
             }
         },
         floatingActionButton = {
-            if (app.tab != Tab.SHOPPING) FloatingActionButton(
+            if (app.tab != Tab.SHOPPING && app.tab != Tab.STATS) FloatingActionButton(
                 onClick = { app.open(Overlay.EditTask(null, defaultCategory(app.tab), if (app.tab == Tab.TODAY) app.today else null)) },
                 modifier = Modifier.testTag("fab"),
             ) { Icon(AppIcons.Add, "Új feladat") }
@@ -202,6 +236,7 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
             Tab.WEEK -> WeekScreen(app, data, pad)
             Tab.SHOPPING -> ShoppingScreen(app, data, pad)
             Tab.TASKS -> TasksScreen(app, data, pad)
+            Tab.STATS -> StatsScreen(app, data, pad)
         }
     }
 }

@@ -1,8 +1,10 @@
 package hu.rmz.hometodo.model
 
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 
@@ -149,7 +151,7 @@ object Planner {
     }
 
     fun sortOccs(list: List<Occ>, data: HomeData): List<Occ> = list.sortedWith(
-        compareBy<Occ>({ it.done }, { it.date }, { data.member(it.assigneeId)?.name?.lowercase() ?: "￿" }, { it.task.title.lowercase() }),
+        compareBy<Occ>({ it.done }, { it.date }, { it.task.prio }, { data.member(it.assigneeId)?.name?.lowercase() ?: "￿" }, { it.task.title.lowercase() }),
     )
 
     /** Személyenkénti összesítés; az utolsó elem a „Bárki” vödör (R5). */
@@ -170,15 +172,16 @@ object Planner {
     /**
      * Javaslat a kiosztatlan, még nem kész (és nem múltbeli) alkalmak elosztására (R7):
      * a leghosszabbtól haladva mindig a legkevésbé terhelt személy kapja.
+     * @param carry a múltbeli többletmunka személyenként percben (R20, lásd [Stats.carry]); aki többet dolgozott, kevesebbet kap.
      */
-    fun autoDistribute(occs: List<Occ>, members: List<Member>, today: LocalDate): List<Pair<Occ, String>> {
+    fun autoDistribute(occs: List<Occ>, members: List<Member>, today: LocalDate, carry: Map<String, Int> = emptyMap()): List<Pair<Occ, String>> {
         if (members.isEmpty()) return emptyList()
         val load = LinkedHashMap<String, Int>()
-        members.forEach { m -> load[m.id] = occs.filter { it.assigneeId == m.id }.sumOf { it.minutes } }
+        members.forEach { m -> load[m.id] = occs.filter { it.assigneeId == m.id }.sumOf { it.minutes } + (carry[m.id] ?: 0) }
         val todo = occs
             .filter { it.assigneeId == null && !it.done }
             .filter { it.kind != OccKind.DATED || it.date == null || it.date >= today }
-            .sortedWith(compareByDescending<Occ> { it.minutes }.thenBy { it.date }.thenBy { it.task.title })
+            .sortedWith(compareByDescending<Occ> { it.minutes }.thenBy { it.task.prio }.thenBy { it.date }.thenBy { it.task.title })
         return todo.map { o ->
             val who = load.minByOrNull { it.value }!!.key
             load[who] = load[who]!! + o.minutes
@@ -191,4 +194,99 @@ object Planner {
         range(data, from, from.plusDays(13))
             .filter { it.task.category == Category.SHOPPING && !it.done }
             .minWithOrNull(compareBy<Occ> { if (it.kind == OccKind.WEEK) maxOf(it.date!!, from) else it.date }.thenBy { it.task.title })
+}
+
+/** A feladatlista gyakoriság szerinti csoportjai (R17); az egyszeriek külön. */
+enum class FreqGroup(val label: String) {
+    DAILY("Naponta"),
+    EVERY_N_DAYS("Néhány naponta"),
+    WEEKLY("Hetente, adott napokon"),
+    WEEKLY_ANY("Hetente egyszer, bármikor"),
+    MONTHLY("Havonta"),
+    ANYTIME("Bármikor / célok"),
+    ONCE("Egyszeri teendők"),
+    ;
+
+    companion object {
+        fun of(r: Repeat): FreqGroup = when (r.type) {
+            RepeatType.DAILY -> DAILY
+            RepeatType.EVERY_N_DAYS -> if (r.interval <= 1) DAILY else EVERY_N_DAYS
+            RepeatType.WEEKLY -> WEEKLY
+            RepeatType.WEEKLY_ANY -> WEEKLY_ANY
+            RepeatType.MONTHLY -> MONTHLY
+            RepeatType.ANYTIME -> ANYTIME
+            RepeatType.ONCE -> ONCE
+        }
+    }
+}
+
+/** A feladatok gyakoriság szerint csoportosítva, csoporton belül prioritás és cím szerint. */
+fun groupByFrequency(tasks: List<TaskDef>): Map<FreqGroup, List<TaskDef>> =
+    FreqGroup.entries.associateWith { g ->
+        tasks.filter { FreqGroup.of(it.repeat) == g }.sortedWith(
+            if (g == FreqGroup.ONCE) compareBy<TaskDef>({ Planner.startDate(it.repeat) }, { it.prio }, { it.title.lowercase() })
+            else compareBy<TaskDef>({ it.prio }, { it.title.lowercase() }),
+        )
+    }.filterValues { it.isNotEmpty() }
+
+/** Egy elvégzett alkalom a történetben (R20). */
+data class DoneEntry(
+    val key: String,
+    val taskId: String,
+    val title: String,
+    val minutes: Int,
+    val category: Category,
+    val byId: String?,
+    val at: Long,
+    val day: LocalDate,
+)
+
+/** Egy személy (null = ismeretlen) teljesítménye egy időszakban. */
+data class MemberStat(val memberId: String?, val count: Int, val minutes: Int)
+
+/** Kimutatás az elvégzett teendőkről (R20). */
+object Stats {
+    /**
+     * Minden elvégzett alkalom, a legutóbbi elöl. A cím és az idő az elvégzéskori pillanatkép;
+     * régebbi (pillanatkép nélküli) bejegyzésnél a feladat jelenlegi adatai.
+     */
+    fun entries(data: HomeData, zone: ZoneId): List<DoneEntry> = data.completions.values
+        .filter { it.done && !it.deleted && it.at > 0 }
+        .map { c ->
+            val t = data.tasks[c.taskId]
+            DoneEntry(
+                key = c.id,
+                taskId = c.taskId,
+                title = c.title ?: t?.title ?: "(törölt feladat)",
+                minutes = c.minutes ?: t?.minutes ?: 0,
+                category = c.category ?: t?.category ?: Category.OTHER,
+                byId = c.byId,
+                at = c.at,
+                day = Instant.ofEpochMilli(c.at).atZone(zone).toLocalDate(),
+            )
+        }
+        .sortedByDescending { it.at }
+
+    /** [from, to] napok között (mindkét vég benne van) elvégzett alkalmak. */
+    fun between(entries: List<DoneEntry>, from: LocalDate, to: LocalDate) = entries.filter { it.day >= from && it.day <= to }
+
+    /** Személyenkénti összesítés: minden tag, utána az ismeretlen, ha van ilyen. */
+    fun perMember(entries: List<DoneEntry>, members: List<Member>): List<MemberStat> {
+        val ids = members.map { it.id }.toSet()
+        val known = members.map { m -> entries.filter { it.byId == m.id }.let { MemberStat(m.id, it.size, it.sumOf { e -> e.minutes }) } }
+        val other = entries.filter { it.byId == null || it.byId !in ids }
+        return if (other.isEmpty()) known else known + MemberStat(null, other.size, other.sumOf { it.minutes })
+    }
+
+    /**
+     * A [weekStart] előtti [weeks] lezárt hét többletmunkája személyenként percben: a legkevesebbet dolgozó 0,
+     * a többiek annyi, amennyivel többet dolgoztak nála. Az automatikus elosztás ezzel egyensúlyoz.
+     */
+    fun carry(data: HomeData, members: List<Member>, weekStart: LocalDate, weeks: Int, zone: ZoneId): Map<String, Int> {
+        if (weeks <= 0 || members.size < 2) return emptyMap()
+        val past = between(entries(data, zone), weekStart.minusWeeks(weeks.toLong()), weekStart.minusDays(1))
+        val per = members.associate { m -> m.id to past.filter { it.byId == m.id }.sumOf { it.minutes } }
+        val min = per.values.minOrNull() ?: 0
+        return per.mapValues { it.value - min }
+    }
 }

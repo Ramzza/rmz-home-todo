@@ -92,7 +92,8 @@ class SyncEngine(
     private val pairingBusy = AtomicBoolean(false)
 
     companion object {
-        val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+        /** Eltérő alkalmazásverziójú telefonok is szinkronizálhatnak: az ismeretlen mezőket átugorja (R23). */
+        val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; encodeDefaults = false }
         const val CONNECT_TIMEOUT = 4_000
         const val READ_TIMEOUT = 20_000
         const val PAIR_TIMEOUT_SEC = 180L
