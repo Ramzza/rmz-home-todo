@@ -92,7 +92,7 @@ fun WeekScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
         }
         item(key = "load") {
             LoadCard("A hét terhelése", Planner.summarize(occs, members), data, onDistribute = {
-                val n = app.autoDistribute(occs)
+                val n = app.autoDistribute(occs, from.monday())
                 toast(ctx, if (n == 0) "Nincs elosztható teendő" else "$n alkalom kiosztva")
             })
         }

@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hu.rmz.hometodo.model.HomeData
 import hu.rmz.hometodo.model.Member
+import hu.rmz.hometodo.model.Store
 import hu.rmz.hometodo.sync.PairStage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -83,13 +84,15 @@ private fun Small(text: String) = Text(text, style = MaterialTheme.typography.bo
 
 /** Beállítások: tagok, ki vagyok, szinkron, párosítás, tartalék fájl. */
 @Composable
-fun SettingsScreen(app: AppState, data: HomeData, onExport: () -> Unit, onImport: () -> Unit) {
+fun SettingsScreen(app: AppState, data: HomeData, onExport: () -> Unit, onImport: () -> Unit, onBackup: () -> Unit = {}, onRestore: () -> Unit = {}) {
     val cfg by app.config.value.collectAsState()
     val status by app.sync.status.collectAsState()
     var editMember by remember { mutableStateOf<Member?>(null) }
     var newMember by remember { mutableStateOf(false) }
     var deviceName by remember(cfg.deviceName) { mutableStateOf(cfg.deviceName) }
     var confirmJoin by remember { mutableStateOf(false) }
+    var editStore by remember { mutableStateOf<Store?>(null) }
+    var newStore by remember { mutableStateOf(false) }
     val close = { app.close(Overlay.Settings) }
     BackHandler { close() }
 
@@ -109,6 +112,16 @@ fun SettingsScreen(app: AppState, data: HomeData, onExport: () -> Unit, onImport
                     }
                 }
                 OutlinedButton(onClick = { newMember = true }) { Text("Új tag") }
+            }
+            Section("Üzletek a bevásárlólistához") {
+                for (s in data.liveStores) {
+                    Row(Modifier.fillMaxWidth().clickable { editStore = s }.padding(vertical = 6.dp).testTag("store:${s.name}"), verticalAlignment = Alignment.CenterVertically) {
+                        Text("🏬 ${s.name}", Modifier.weight(1f))
+                        Small("Szerkesztés")
+                    }
+                }
+                OutlinedButton(onClick = { newStore = true }) { Text("Új üzlet") }
+                Small("Ha egy tételnél nem választasz üzletet, az „$GENERAL_STORE” csoportba kerül.")
             }
             Section("Szinkron a telefonok között") {
                 Text(
@@ -140,6 +153,14 @@ fun SettingsScreen(app: AppState, data: HomeData, onExport: () -> Unit, onImport
                 )
                 Small("Szerver és felhő nélkül, a közös Wi-Fi hálózaton. Minden üzenet AES-256-GCM-mel titkosított és hitelesített; a kulcs csak a párosított telefonokon van, az Android Keystore védi.")
             }
+            Section("Biztonsági mentés") {
+                Small("Az összes adat (teendők, elvégzések, bevásárlólista) olvasható JSON fájlba. Egy újabb alkalmazásverzióba vagy újratelepítés után is betölthető; betöltéskor összefésül, így az azóta történt módosítások nem vesznek el. A fájl nem titkosított.")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onBackup, modifier = Modifier.testTag("backupExport")) { Text("Mentés fájlba") }
+                    OutlinedButton(onClick = onRestore, modifier = Modifier.testTag("backupImport")) { Text("Betöltés") }
+                }
+                Small("Frissítéskor az alkalmazás a régi adatfájlról magától is készít egy másolatot.")
+            }
             Section("Tartalék: titkosított fájl") {
                 Small("Ha nem vagytok egy hálózaton: küldd át a titkosított exportot (pl. Signalon), és a másik telefonon importáld. Csak párosított telefon tudja megnyitni.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -152,6 +173,13 @@ fun SettingsScreen(app: AppState, data: HomeData, onExport: () -> Unit, onImport
     }
 
     if (newMember || editMember != null) MemberDialog(app, editMember, data) { newMember = false; editMember = null }
+    if (newStore) StoreNameDialog("Új üzlet", "", onDone = { newStore = false }) { n -> app.store.edit { addStore(n) } }
+    editStore?.let { s ->
+        StoreNameDialog(
+            "Üzlet szerkesztése", s.name, onDone = { editStore = null },
+            onDelete = { app.store.edit { deleteStore(s.id) } },
+        ) { n -> app.store.edit { renameStore(s.id, n) } }
+    }
     if (confirmJoin) AlertDialog(
         onDismissRequest = { confirmJoin = false },
         title = { Text("Csatlakozás másik háztartáshoz") },
@@ -206,7 +234,7 @@ private fun MemberDialog(app: AppState, m: Member?, data: HomeData, onDone: () -
 
 /** Első indítás: háztartás létrehozása vagy csatlakozás. */
 @Composable
-fun SetupScreen(app: AppState) {
+fun SetupScreen(app: AppState, onRestore: () -> Unit = {}) {
     var me by rememberSaveable { mutableStateOf("") }
     var partner by rememberSaveable { mutableStateOf("") }
     var samples by rememberSaveable { mutableStateOf(true) }
@@ -233,6 +261,10 @@ fun SetupScreen(app: AppState) {
             Section("Csatlakozás") {
                 Small("Már használja valaki a háztartásban? Párosítsd ezt a telefont az övéhez (ugyanazon a Wi-Fi-n).")
                 OutlinedButton(onClick = { app.open(Overlay.PairJoin) }, modifier = Modifier.fillMaxWidth()) { Text("Csatlakozás egy meglévő telefonhoz") }
+            }
+            Section("Visszaállítás mentésből") {
+                Small("Újratelepítés után: a korábban mentett JSON fájlból minden adat visszakerül, és új háztartás jön létre. Utána a másik telefont újra párosítani kell.")
+                OutlinedButton(onClick = onRestore, modifier = Modifier.fillMaxWidth().testTag("restore")) { Text("Mentés betöltése…") }
             }
         }
     }

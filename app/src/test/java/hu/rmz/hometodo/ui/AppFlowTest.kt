@@ -15,7 +15,14 @@ import hu.rmz.hometodo.AppContainer
 import hu.rmz.hometodo.AppRoot
 import hu.rmz.hometodo.data.PlainKeyProtector
 import hu.rmz.hometodo.model.Planner
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
 import hu.rmz.hometodo.model.RepeatType
+import hu.rmz.hometodo.model.Stamp
+import hu.rmz.hometodo.model.TaskDef
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performScrollToNode
+import hu.rmz.hometodo.model.conflicts
 import hu.rmz.hometodo.sync.NoopSync
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -109,17 +116,129 @@ class AppFlowTest {
     }
 
     @Test
-    fun shoppingQuickAddWithQuantity() {
+    fun shoppingOneTapIntoStoreWithQuantityAndUnit() {
         createHousehold()
         tapTag("tab:SHOPPING")
-        rule.onNodeWithTag("shopInput").performTextInput("2 kg alma")
-        tapTag("shopAdd")
+        rule.onNodeWithTag("shopName").performTextInput("alma")
+        rule.onNodeWithTag("shopAmount").performTextInput("2")
+        tapTag("unit:kg")
+        tapTag("addTo:Lidl")
+        rule.onNodeWithTag("storeGroup:Lidl").assertIsDisplayed()
         rule.onNodeWithTag("shop:alma").assertIsDisplayed()
         val item = app.store.data.value.liveShopping.single()
-        assertEquals("alma" to "2 kg", item.name to item.qty)
+        assertEquals(listOf("alma", 2.0, "kg", "Lidl"), listOf(item.name, item.amount, item.unit, app.store.data.value.store(item.storeId)?.name))
         assertEquals(app.me, item.addedBy)
         // a bevásárlás feladat kapcsolata a listával
         rule.onNodeWithText("Következő bevásárlás: Nagybevásárlás", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun shoppingQuantityIsRequiredAndDefaultsToPiecesInGeneral() {
+        createHousehold()
+        tapTag("tab:SHOPPING")
+        rule.onNodeWithTag("shopName").performTextInput("tej")
+        tapTag("addTo:$GENERAL_STORE")
+        rule.onNodeWithTag("shopError").assertIsDisplayed()
+        assertTrue(app.store.data.value.liveShopping.isEmpty())
+        rule.onNodeWithTag("shopAmount").performTextInput("3")
+        tapTag("addTo:$GENERAL_STORE")
+        val item = app.store.data.value.liveShopping.single()
+        assertEquals(listOf("tej", 3.0, "db", null), listOf(item.name, item.amount, item.unit, item.storeId))
+        rule.onNodeWithTag("storeGroup:$GENERAL_STORE").assertIsDisplayed()
+        // gyors beírás mennyiséggel együtt
+        rule.onNodeWithTag("shopName").performTextInput("1,5 l kóla")
+        tapTag("addTo:Penny")
+        val cola = app.store.data.value.liveShopping.single { it.name == "kóla" }
+        assertEquals(1.5 to "l", cola.amount to cola.unit)
+    }
+
+    @Test
+    fun newStoreGetsItsOwnOneTapButton() {
+        createHousehold()
+        tapTag("tab:SHOPPING")
+        rule.onNodeWithTag("newStore").assertIsDisplayed()
+        // (A párbeszédablakok Robolectricen nem tesztelhetők; az üzlet felvétele a modelltesztekben is szerepel.)
+        app.store.edit { addStore("Rossmann") }
+        rule.waitForIdle()
+        rule.onNodeWithTag("shopName").performTextInput("sampon")
+        rule.onNodeWithTag("shopAmount").performTextInput("1")
+        tapTag("addTo:Rossmann")
+        rule.onNodeWithTag("storeGroup:Rossmann").assertIsDisplayed()
+    }
+
+    @Test
+    fun copyTaskAndSetPriority() {
+        createHousehold()
+        tapTag("tab:TASKS")
+        tapTag("task:Porszívózás")
+        tapTag("copy")
+        rule.onNodeWithText("Új feladat (másolat)").assertIsDisplayed()
+        tapTag("prio:1")
+        tapTag("save")
+        val copies = app.store.data.value.liveTasks.filter { it.title == "Porszívózás" }
+        assertEquals(2, copies.size)
+        assertEquals(setOf(1, 3), copies.map { it.priority }.toSet())
+        assertEquals(1, copies.map { it.repeat }.distinct().size)
+    }
+
+    @Test
+    fun tasksAreGroupedByFrequencyWithOneTimeSeparate() {
+        createHousehold()
+        tapTag("tab:TASKS")
+        tapTag("fab")
+        rule.onNodeWithTag("title").performTextInput("Csapcsere")
+        tapTag("save")
+        rule.onNodeWithTag("group:DAILY").assertIsDisplayed()
+        rule.onNodeWithTag("group:WEEKLY_ANY").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("group:ONCE").performScrollTo().assertIsDisplayed()
+        rule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("task:Csapcsere"))
+        rule.onNodeWithTag("task:Csapcsere").assertIsDisplayed()
+        rule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("byCategory"))
+        tapTag("byCategory")
+        rule.onNodeWithText("🧹 Házimunka").assertIsDisplayed()
+    }
+
+    @Test
+    fun statsShowWhoDidWhat() {
+        createHousehold()
+        tapTag("check:Mosogatás / mosogatógép")
+        tapTag("tab:STATS")
+        rule.onNodeWithTag("statsWeek").assertIsDisplayed()
+        rule.onNode(hasTestTag("stat:Anna") and hasAnyDescendant(hasText("1 db · 15 perc"))).assertExists()
+        tapTag("balance:8")
+        assertEquals(8, app.config.value.value.balanceWeeks)
+    }
+
+    @Test
+    fun conflictWarningAndResolution() {
+        createHousehold()
+        val d = app.store.data.value
+        val t = d.liveTasks.first { it.title == "Porszívózás" }
+        // a másik telefon ugyanezt a feladatot, ugyanarról az alapról módosította
+        val other = t.copy(title = "Porszívózás (Béla)", stamp = Stamp(t.stamp.t + 10, "B"), vv = t.vv + ("B" to 1L))
+        app.store.edit { put(app.store.data.value.tasks[t.id]!!.copy(minutes = 50)) }
+        app.store.mergeRemote(d.copy(tasks = d.tasks + (t.id to other)))
+        rule.waitForIdle()
+        rule.onNodeWithTag("conflictBanner").assertIsDisplayed()
+        tapTag("conflictBanner")
+        rule.onNodeWithTag("conflict:${t.id}").assertIsDisplayed()
+        rule.onNodeWithText("Megnevezés: Porszívózás (Béla)").assertIsDisplayed()
+        // Béla változatát tartjuk meg, bárhol is van a kettő közül
+        val c = app.store.data.value.conflicts().single()
+        tapTag(if ((c.current as TaskDef).title == "Porszívózás (Béla)") "keepCurrent:${t.id}" else "keepOther:${t.id}")
+        assertTrue(app.store.data.value.conflicts().isEmpty())
+        rule.onNodeWithText("Nincs feloldatlan ütközés. ✓").assertIsDisplayed()
+        assertEquals("Porszívózás (Béla)", app.store.data.value.tasks[t.id]!!.title)
+    }
+
+    @Test
+    fun backupExportImportRoundTrip() {
+        createHousehold()
+        val json = app.backupJson()
+        app.store.edit { deleteTask(app.store.data.value.liveTasks.first().id) }
+        val before = app.store.data.value
+        assertEquals("Nem volt új adat a mentésben.", app.importBackup(json))
+        assertEquals(before, app.store.data.value)
     }
 
     @Test

@@ -2,6 +2,7 @@ package hu.rmz.hometodo.sync
 
 import hu.rmz.hometodo.model.HomeData
 import hu.rmz.hometodo.model.HomeStore
+import hu.rmz.hometodo.model.conflicts
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -97,8 +98,8 @@ class SyncEngineTest {
     fun twoWaySync() {
         val hh = Household.create()
         val a = Phone("A", hh); val b = Phone("B", hh)
-        a.store.edit { addMember("Anna", 1, id = "a"); addShop("tej", "", "a") }
-        b.store.edit { addMember("Béla", 2, id = "b"); addShop("kenyér", "", "b") }
+        a.store.edit { addMember("Anna", 1, id = "a"); addShop("tej", 1.0, byId = "a") }
+        b.store.edit { addMember("Béla", 2, id = "b"); addShop("kenyér", 1.0, byId = "b") }
         var serverSaw: PeerInfo? = null
         a.engine.onPeerSynced = { peer, _, _ -> serverSaw = peer }
         val port = serve(a)
@@ -115,8 +116,8 @@ class SyncEngineTest {
     @Test
     fun wrongHouseholdIsRejectedAndNothingIsWritten() {
         val a = Phone("A", Household.create()); val eve = Phone("E", Household.create())
-        a.store.edit { addShop("titkos tétel", "", null) }
-        eve.store.edit { addShop("hamis", "", null) }
+        a.store.edit { addShop("titkos tétel", 1.0) }
+        eve.store.edit { addShop("hamis", 1.0) }
         val port = serve(a)
         try {
             eve.engine.syncWith(localhost, port)
@@ -204,13 +205,38 @@ class SyncEngineTest {
     fun encryptedFileFallback() {
         val hh = Household.create()
         val a = Phone("A", hh); val b = Phone("B", hh); val eve = Phone("E", Household.create())
-        a.store.edit { addShop("alma", "2 kg", null) }
+        a.store.edit { addShop("alma", 2.0, "kg") }
         val file = a.engine.exportFile()
         assertFalse(file.decodeToString().contains("alma"))
         assertTrue(b.engine.importFile(file))
         assertEquals("alma", b.store.data.value.liveShopping.single().name)
         assertFalse(b.engine.importFile(file))
         try { eve.engine.importFile(file); fail() } catch (e: SyncException) { /* ok */ }
+    }
+
+    /** R19: az ütközés valódi szinkron után mindkét telefonon látszik, és bármelyiken feloldható. */
+    @Test
+    fun conflictShowsOnBothPhonesAndResolvesEverywhere() {
+        val hh = Household.create()
+        val a = Phone("A", hh); val b = Phone("B", hh)
+        a.store.edit { addShop("tej", 1.0) }
+        val port = serve(a)
+        b.engine.syncWith(localhost, port)
+        val id = a.store.data.value.liveShopping.single().id
+        a.store.edit { updateShop(id, "tej", 2.0, "l", null) }
+        b.store.edit { updateShop(id, "tej", 3.0, "l", null) }
+        b.engine.syncWith(localhost, port)
+        assertEquals(a.store.data.value, b.store.data.value)
+        assertEquals(1, a.store.data.value.conflicts().size)
+        assertEquals(1, b.store.data.value.conflicts().size)
+        // B-n oldják fel: az A-n beírt 2 litert tartják meg
+        val c = b.store.data.value.conflicts().single()
+        val useOther = (c.current as hu.rmz.hometodo.model.ShopItem).amount != 2.0
+        b.store.edit { resolve(c.kind, c.id, useOther) }
+        b.engine.syncWith(localhost, port)
+        assertTrue(a.store.data.value.conflicts().isEmpty())
+        assertTrue(b.store.data.value.conflicts().isEmpty())
+        assertEquals(2.0, a.store.data.value.shopping[id]!!.amount)
     }
 
     private fun waitFor(cond: () -> Boolean) {

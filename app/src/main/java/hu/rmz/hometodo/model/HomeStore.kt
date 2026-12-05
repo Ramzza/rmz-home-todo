@@ -50,19 +50,40 @@ class HomeStore(
         persist(merged)
         true
     }
+
+    /**
+     * Az induló üzletek felvétele, ha még egy sincs (R22). Rögzített azonosítóval és a lehető
+     * legkorábbi időbélyeggel, így két telefon ugyanazt hozza létre, és bármely valódi módosítás felülírja.
+     */
+    fun seedDefaults() {
+        synchronized(this) {
+            val before = _data.value
+            if (before.stores.isNotEmpty()) return
+            val seeded = before.copy(stores = DefaultStores.associateBy { it.id })
+            _data.value = seeded
+            persist(seeded)
+        }
+    }
 }
 
 fun newId(): String = UUID.randomUUID().toString()
 
-/** Egy módosítás. Minden put új időbélyeget kap. */
+/** Egy módosítás. Minden put új időbélyeget és verziót kap. */
 class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long) {
-    private fun s() = clock.next()
+    private val device get() = clock.deviceId
 
-    fun put(m: Member) { data = data.copy(members = data.members + (m.id to m.copy(stamp = s()))) }
-    fun put(t: TaskDef) { data = data.copy(tasks = data.tasks + (t.id to t.copy(stamp = s()))) }
-    fun put(c: Completion) { data = data.copy(completions = data.completions + (c.id to c.copy(stamp = s()))) }
-    fun put(a: Assignment) { data = data.copy(assignments = data.assignments + (a.id to a.copy(stamp = s()))) }
-    fun put(i: ShopItem) { data = data.copy(shopping = data.shopping + (i.id to i.copy(stamp = s()))) }
+    /** Új időbélyeg, és a verzióvektorban ennek a telefonnak a számlálója eggyel nő (R19). */
+    private fun <T : Rec<T>> stamped(r: T, existing: T?, res: Boolean = false): T {
+        val base = vvMax(existing?.vv ?: emptyMap(), r.vv)
+        return r.meta(stamp = clock.next(), vv = base + (device to (base[device] ?: 0) + 1), res = res)
+    }
+
+    fun put(m: Member, res: Boolean = false) { data = data.copy(members = data.members + (m.id to stamped(m, data.members[m.id], res))) }
+    fun put(t: TaskDef, res: Boolean = false) { data = data.copy(tasks = data.tasks + (t.id to stamped(t, data.tasks[t.id], res))) }
+    fun put(c: Completion, res: Boolean = false) { data = data.copy(completions = data.completions + (c.id to stamped(c, data.completions[c.id], res))) }
+    fun put(a: Assignment, res: Boolean = false) { data = data.copy(assignments = data.assignments + (a.id to stamped(a, data.assignments[a.id], res))) }
+    fun put(i: ShopItem, res: Boolean = false) { data = data.copy(shopping = data.shopping + (i.id to stamped(i, data.shopping[i.id], res))) }
+    fun put(s: Store, res: Boolean = false) { data = data.copy(stores = data.stores + (s.id to stamped(s, data.stores[s.id], res))) }
 
     // --- Tagok ---
     fun addMember(name: String, color: Long, id: String = newId()): String {
@@ -80,42 +101,70 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
         put(m.copy(deleted = true))
     }
 
-    // --- Feladatok (R1) ---
-    fun saveTask(t: TaskDef) = put(t.copy(title = t.title.trim(), minutes = t.minutes.coerceIn(0, 24 * 60)))
+    // --- Feladatok (R1, R17, R18) ---
+    fun saveTask(t: TaskDef) = put(
+        t.copy(title = t.title.trim(), minutes = t.minutes.coerceIn(0, 24 * 60), priority = t.priority.coerceIn(PRIORITY_HIGHEST, PRIORITY_LOWEST)),
+    )
+
+    /** Új feladat egy meglévő mintájára (R17). Az alkalmak, elvégzések és átosztások nem másolódnak. */
+    fun copyTask(id: String, title: String? = null): String? {
+        val t = data.tasks[id]?.takeIf { !it.deleted } ?: return null
+        val nid = newId()
+        saveTask(TaskDef(nid, title ?: t.title, t.category, t.assigneeId, t.minutes, t.repeat, t.notes, t.priority))
+        return nid
+    }
 
     fun deleteTask(id: String) {
         val t = data.tasks[id] ?: return
         put(t.copy(deleted = true))
     }
 
-    // --- Alkalmak (R6, R7) ---
+    // --- Alkalmak (R6, R7, R20) ---
     fun setDone(occ: Occ, done: Boolean, byId: String?) {
-        put(Completion(occ.key, occ.task.id, done, if (done) byId else null, if (done) now() else 0))
+        val t = occ.task
+        put(
+            Completion(
+                occ.key, t.id, done, if (done) byId else null, if (done) now() else 0,
+                title = t.title, minutes = t.minutes, category = t.category,
+            ).copy(vv = data.completions[occ.key]?.vv ?: emptyMap(), alt = data.completions[occ.key]?.alt),
+        )
     }
 
     fun toggle(occ: Occ, byId: String?) = setDone(occ, !occ.done, byId)
+
+    /** Utólag megadható, ki végezte el ténylegesen (a kimutatáshoz, R20). */
+    fun setDoneBy(key: String, byId: String?) {
+        val c = data.completions[key]?.takeIf { it.done && !it.deleted } ?: return
+        if (c.byId != byId) put(c.copy(byId = byId))
+    }
 
     /** Az alkalom átosztása; ha a feladat alap felelősére állítjuk, a felülírás törlődik. */
     fun assign(occ: Occ, memberId: String?) {
         val existing = data.assignments[occ.key]
         if (memberId == occ.task.assigneeId) {
             if (existing != null && !existing.deleted) put(existing.copy(deleted = true))
-        } else {
-            put(Assignment(occ.key, occ.task.id, memberId))
+        } else if (existing == null || existing.deleted || existing.assigneeId != memberId) {
+            put(Assignment(occ.key, occ.task.id, memberId, vv = existing?.vv ?: emptyMap(), alt = existing?.alt))
         }
     }
 
-    // --- Bevásárlás (R8) ---
-    fun addShop(name: String, qty: String, byId: String?): String? {
-        val n = name.trim()
-        if (n.isEmpty()) return null
-        val open = data.liveShopping.firstOrNull { !it.bought && it.name.equals(n, ignoreCase = true) }
+    // --- Bevásárlás (R8, R21, R22) ---
+    /**
+     * Tétel felvétele kötelező mennyiséggel. Ha ugyanabban az üzletben már van ilyen nyitott tétel,
+     * annak a mennyisége frissül. @return a tétel azonosítója, vagy null, ha a név üres vagy a mennyiség nem pozitív.
+     */
+    fun addShop(name: String, amount: Double, unit: String = DEFAULT_UNIT, storeId: String? = null, byId: String? = null): String? {
+        val n = name.trim().replace(Regex("\\s+"), " ")
+        if (n.isEmpty() || !(amount > 0) || amount.isInfinite()) return null
+        val u = unit.trim().ifEmpty { DEFAULT_UNIT }
+        val sid = storeId?.takeIf { data.store(it) != null }
+        val open = data.liveShopping.firstOrNull { !it.bought && it.storeId == sid && it.name.equals(n, ignoreCase = true) }
         if (open != null) {
-            if (qty.isNotBlank() && qty != open.qty) put(open.copy(qty = qty.trim()))
+            if (open.amount != amount || open.unit != u) put(open.copy(amount = amount, unit = u, qty = Hu.amount(amount, u)))
             return open.id
         }
         val id = newId()
-        put(ShopItem(id, n, qty.trim(), addedBy = byId))
+        put(ShopItem(id, n, Hu.amount(amount, u), addedBy = byId, amount = amount, unit = u, storeId = sid))
         return id
     }
 
@@ -124,9 +173,17 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
         put(i.copy(bought = bought, boughtBy = if (bought) byId else null, boughtAt = if (bought) now() else 0))
     }
 
-    fun updateShop(id: String, name: String, qty: String) {
+    fun updateShop(id: String, name: String, amount: Double, unit: String, storeId: String?) {
         val i = data.shopping[id] ?: return
-        put(i.copy(name = name.trim(), qty = qty.trim()))
+        if (name.isBlank() || !(amount > 0)) return
+        val u = unit.trim().ifEmpty { DEFAULT_UNIT }
+        put(i.copy(name = name.trim(), amount = amount, unit = u, qty = Hu.amount(amount, u), storeId = storeId?.takeIf { data.store(it) != null }))
+    }
+
+    fun moveShop(id: String, storeId: String?) {
+        val i = data.shopping[id] ?: return
+        val sid = storeId?.takeIf { data.store(it) != null }
+        if (i.storeId != sid) put(i.copy(storeId = sid))
     }
 
     fun deleteShop(id: String) {
@@ -137,10 +194,53 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
     fun clearBought() {
         data.liveShopping.filter { it.bought }.forEach { put(it.copy(deleted = true)) }
     }
+
+    // --- Üzletek (R22) ---
+    fun addStore(name: String): String? {
+        val n = name.trim()
+        if (n.isEmpty()) return null
+        data.liveStores.firstOrNull { it.name.equals(n, ignoreCase = true) }?.let { return it.id }
+        val id = newId()
+        put(Store(id, n, order = (data.stores.values.maxOfOrNull { it.order } ?: -1) + 1))
+        return id
+    }
+
+    fun renameStore(id: String, name: String) {
+        val s = data.stores[id] ?: return
+        if (name.isBlank() || s.name == name.trim()) return
+        put(s.copy(name = name.trim()))
+    }
+
+    /** Az üzlet törlésekor a nyitott tételei az Általános listába kerülnek. */
+    fun deleteStore(id: String) {
+        val s = data.stores[id] ?: return
+        put(s.copy(deleted = true))
+        data.liveShopping.filter { it.storeId == id }.forEach { put(it.copy(storeId = null)) }
+    }
+
+    // --- Ütközések (R19) ---
+    /**
+     * Ütközés feloldása: [useOther] esetén a másik verzió, különben a jelenlegi marad meg.
+     * A feloldás mindkét ütköző verziónál újabb, így szinkron után a másik telefonon is eltűnik a figyelmeztetés.
+     */
+    fun resolve(kind: RecKind, id: String, useOther: Boolean) {
+        fun <T : Rec<T>> pick(cur: T?): T? {
+            val c = cur?.takeIf { it.alt != null } ?: return null
+            return (if (useOther) c.alt!!.meta(vv = c.vv) else c).meta(alt = null)
+        }
+        when (kind) {
+            RecKind.TASK -> pick(data.tasks[id])?.let { put(it, res = true) }
+            RecKind.SHOP -> pick(data.shopping[id])?.let { put(it, res = true) }
+            RecKind.MEMBER -> pick(data.members[id])?.let { put(it, res = true) }
+            RecKind.ASSIGNMENT -> pick(data.assignments[id])?.let { put(it, res = true) }
+            RecKind.COMPLETION -> pick(data.completions[id])?.let { put(it, res = true) }
+            RecKind.STORE -> pick(data.stores[id])?.let { put(it, res = true) }
+        }
+    }
 }
 
-/** Korábban felvett, most nem nyitott tételek nevei gyakoriság szerint (R8). */
-fun HomeData.shopSuggestions(limit: Int = 12): List<String> {
+/** Korábban felvett, most nem nyitott tételek gyakoriság szerint, a legutóbbi mennyiséggel és üzlettel (R8). */
+fun HomeData.shopSuggestions(limit: Int = 12): List<ShopItem> {
     val open = liveShopping.filter { !it.bought }.map { it.name.lowercase() }.toSet()
     return shopping.values
         .groupBy { it.name.trim().lowercase() }
@@ -148,5 +248,5 @@ fun HomeData.shopSuggestions(limit: Int = 12): List<String> {
         .entries
         .sortedWith(compareByDescending<Map.Entry<String, List<ShopItem>>> { it.value.size }.thenByDescending { e -> e.value.maxOf { it.stamp.t } })
         .take(limit)
-        .map { e -> e.value.maxBy { it.stamp.t }.name }
+        .map { e -> e.value.maxBy { it.stamp.t } }
 }

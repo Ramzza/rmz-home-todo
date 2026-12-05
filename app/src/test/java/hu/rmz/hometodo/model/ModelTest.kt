@@ -31,8 +31,8 @@ class MergeTest {
     @Test
     fun mergeIsCommutativeAssociativeIdempotent() {
         val a = store("A"); val b = store("B"); val c = store("C")
-        a.edit { addMember("Anna", 1, id = "m1"); addShop("tej", "", null) }
-        b.edit { addMember("Béla", 2, id = "m2"); addShop("kenyér", "1", null) }
+        a.edit { addMember("Anna", 1, id = "m1"); addShop("tej", 1.0) }
+        b.edit { addMember("Béla", 2, id = "m2"); addShop("kenyér", 1.0) }
         c.edit { addMember("Anna2", 3, id = "m1") }
         val x = a.data.value; val y = b.data.value; val z = c.data.value
         assertEquals(x.merge(y), y.merge(x))
@@ -222,13 +222,92 @@ class StoreAndFormatTest {
     @Test
     fun shoppingAddDedupesAndSuggests() {
         val s = store("A")
-        s.edit { addShop("Tej", "", null); addShop("tej", "2 l", null); addShop("kenyér", "", null) }
+        s.edit { addShop("Tej", 1.0); addShop("tej", 2.0, "l"); addShop("kenyér", 1.0) }
         assertEquals(2, s.data.value.liveShopping.size)
-        assertEquals("2 l", s.data.value.liveShopping.first { it.name == "Tej" }.qty)
         val tej = s.data.value.liveShopping.first { it.name == "Tej" }
+        assertEquals("2 l", tej.qtyText)
+        assertEquals("2 l", tej.qty) // a régebbi verziójú telefon ezt látja
         s.edit { setBought(tej.id, true, "b"); clearBought() }
         assertEquals(listOf("kenyér"), s.data.value.liveShopping.map { it.name })
-        assertEquals(listOf("Tej"), s.data.value.shopSuggestions())
+        val sugg = s.data.value.shopSuggestions().single()
+        assertEquals(Triple("Tej", 2.0, "l"), Triple(sugg.name, sugg.amount, sugg.unit))
+    }
+
+    /** R21: a mennyiség kötelező szám, a mértékegység alapból darab. */
+    @Test
+    fun shoppingQuantityIsMandatoryNumberWithDefaultUnit() {
+        val s = store("A")
+        s.edit {
+            assertNull(addShop("tej", 0.0))
+            assertNull(addShop("tej", -1.0))
+            assertNull(addShop("tej", Double.NaN))
+            assertNull(addShop("  ", 1.0))
+        }
+        assertTrue(s.data.value.liveShopping.isEmpty())
+        s.edit { addShop("tojás", 10.0) }
+        val i = s.data.value.liveShopping.single()
+        assertEquals(DEFAULT_UNIT, i.unit)
+        assertEquals("10 db", i.qtyText)
+    }
+
+    /** R22: üzletek; ugyanaz a tétel két üzletben külön sor; üzlet törlésekor Általánosba kerül. */
+    @Test
+    fun shoppingStores() {
+        val s = store("A")
+        s.seedDefaults()
+        assertEquals(listOf("Emag", "Lidl", "DM", "Penny", "Piac", "Kávé"), s.data.value.liveStores.map { it.name })
+        val lidl = s.data.value.liveStores.first { it.name == "Lidl" }.id
+        val piac = s.data.value.liveStores.first { it.name == "Piac" }.id
+        s.edit { addShop("alma", 2.0, "kg", lidl); addShop("alma", 1.0, "kg", piac); addShop("só", 1.0, storeId = "nincs-ilyen") }
+        val d = s.data.value
+        assertEquals(3, d.liveShopping.size)
+        assertNull(d.liveShopping.single { it.name == "só" }.storeId)
+        var drogeria: String? = null
+        s.edit { drogeria = addStore("Rossmann"); addShop("fogkrém", 1.0, storeId = drogeria) }
+        assertEquals("Rossmann", s.data.value.liveStores.last().name)
+        s.edit { deleteStore(lidl) }
+        assertNull(s.data.value.liveShopping.single { it.name == "alma" && it.amount == 2.0 }.storeId)
+        assertFalse(s.data.value.liveStores.any { it.name == "Lidl" })
+    }
+
+    @Test
+    fun seedingTwoPhonesGivesSameStoresAndNoConflict() {
+        val a = store("A"); val b = store("B")
+        a.seedDefaults(); b.seedDefaults()
+        a.edit { renameStore("store-6", "Kávézó") }
+        b.mergeRemote(a.data.value); a.mergeRemote(b.data.value)
+        assertEquals(a.data.value, b.data.value)
+        assertEquals("Kávézó", b.data.value.stores["store-6"]!!.name)
+        assertTrue(a.data.value.conflicts().isEmpty())
+    }
+
+    /** R17: másolás. */
+    @Test
+    fun copyTaskCreatesIndependentTask() {
+        val s = store("A")
+        s.edit { put(task("t", Repeat(RepeatType.ONCE, "2026-12-01"), 30, "a").copy(priority = 1, notes = "x")) }
+        val o = Planner.dated(s.data.value, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 1)).single()
+        s.edit { setDone(o, true, "a") }
+        var id: String? = null
+        s.edit { id = copyTask("t") }
+        val copy = s.data.value.tasks[id]!!
+        assertEquals(listOf("t", "a", 30, 1, "x"), listOf(copy.title, copy.assigneeId, copy.minutes, copy.priority, copy.notes))
+        assertFalse(Planner.occ(s.data.value, copy, OccKind.DATED, LocalDate.of(2026, 12, 1)).done)
+        s.edit { put(copy.copy(title = "másolat")) }
+        assertEquals("t", s.data.value.tasks["t"]!!.title)
+    }
+
+    @Test
+    fun parseShopInput() {
+        assertEquals(Triple("alma", 2.0, "kg"), Hu.parseShopInput("2 kg alma"))
+        assertEquals(Triple("tej", 1.5, "l"), Hu.parseShopInput("1,5 l tej"))
+        assertEquals(Triple("zsemle", 3.0, null), Hu.parseShopInput("3 zsemle"))
+        assertEquals(Triple("tej", null, null), Hu.parseShopInput("tej"))
+        assertEquals("1,5 kg", Hu.amount(1.5, "kg"))
+        assertEquals("2 db", Hu.amount(2.0, "db"))
+        assertEquals(0.25, Hu.parseAmount("0,25")!!, 1e-9)
+        assertNull(Hu.parseAmount("0"))
+        assertNull(Hu.parseAmount("abc"))
     }
 
     @Test
