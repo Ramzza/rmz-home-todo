@@ -13,11 +13,34 @@ data class Stamp(val t: Long, val d: String) : Comparable<Stamp> {
     }
 }
 
-/** Minden szinkronizált rekord közös felülete. */
-interface Rec {
+/**
+ * Minden szinkronizált rekord közös felülete.
+ *
+ * Visszafelé kompatibilitás: minden új mezőnek van alapértéke, így a régebbi verzió által írt
+ * adat (és a régebbi verziójú telefon szinkronja) gond nélkül beolvasható (R23).
+ */
+interface Rec<T : Rec<T>> {
     val id: String
     val stamp: Stamp
     val deleted: Boolean
+
+    /**
+     * Verzióvektor: telefononként hányszor módosították a rekordot (R19).
+     * Ebből derül ki, hogy két verzió egymásra épül, vagy egymástól függetlenül (ütközve) készült.
+     * Üres = régi adat vagy régebbi alkalmazásverzió: ilyenkor a későbbi módosítás nyer.
+     */
+    val vv: Map<String, Long>
+
+    /** Feloldatlan ütközésnél a másik telefon verziója (R19). */
+    val alt: T?
+
+    /** Ez a verzió egy ütközés feloldása. Két egyidejű feloldás közül a korábbi számít. */
+    val res: Boolean
+
+    fun meta(stamp: Stamp = this.stamp, vv: Map<String, Long> = this.vv, alt: T? = this.alt, res: Boolean = this.res): T
+
+    /** A felhasználó számára lényeges tartalom: ha két egyidejű verzióban ez egyezik, nincs ütközés. */
+    fun content(): Any
 }
 
 @Serializable
@@ -61,7 +84,18 @@ data class Member(
     val color: Long,
     override val stamp: Stamp = Stamp.ZERO,
     override val deleted: Boolean = false,
-) : Rec
+    override val vv: Map<String, Long> = emptyMap(),
+    override val alt: Member? = null,
+    override val res: Boolean = false,
+) : Rec<Member> {
+    override fun meta(stamp: Stamp, vv: Map<String, Long>, alt: Member?, res: Boolean) = copy(stamp = stamp, vv = vv, alt = alt, res = res)
+    override fun content(): Any = copy(stamp = Stamp.ZERO, vv = emptyMap(), alt = null, res = false)
+}
+
+/** Prioritás (R18): 1 = legfontosabb, 5 = legkevésbé fontos. */
+const val PRIORITY_HIGHEST = 1
+const val PRIORITY_LOWEST = 5
+const val PRIORITY_DEFAULT = 3
 
 @Serializable
 data class TaskDef(
@@ -73,11 +107,25 @@ data class TaskDef(
     val minutes: Int = 15,
     val repeat: Repeat,
     val notes: String = "",
+    val priority: Int = PRIORITY_DEFAULT,
     override val stamp: Stamp = Stamp.ZERO,
     override val deleted: Boolean = false,
-) : Rec
+    override val vv: Map<String, Long> = emptyMap(),
+    override val alt: TaskDef? = null,
+    override val res: Boolean = false,
+) : Rec<TaskDef> {
+    override fun meta(stamp: Stamp, vv: Map<String, Long>, alt: TaskDef?, res: Boolean) = copy(stamp = stamp, vv = vv, alt = alt, res = res)
+    override fun content(): Any = copy(stamp = Stamp.ZERO, vv = emptyMap(), alt = null, res = false)
 
-/** Egy alkalom elvégzése. Azonosító: az alkalom kulcsa (lásd [occKey]). */
+    /** A régi vagy kézzel szerkesztett adatban is 1–5 közé eső prioritás. */
+    val prio: Int get() = priority.coerceIn(PRIORITY_HIGHEST, PRIORITY_LOWEST)
+}
+
+/**
+ * Egy alkalom elvégzése. Azonosító: az alkalom kulcsa (lásd [occKey]).
+ * A [title] és a [minutes] az elvégzés pillanatának pillanatképe, így a kimutatás (R20)
+ * akkor is pontos marad, ha a feladatot később módosítják vagy törlik.
+ */
 @Serializable
 data class Completion(
     override val id: String,
@@ -85,9 +133,20 @@ data class Completion(
     val done: Boolean,
     val byId: String? = null,
     val at: Long = 0,
+    val title: String? = null,
+    val minutes: Int? = null,
+    val category: Category? = null,
     override val stamp: Stamp = Stamp.ZERO,
     override val deleted: Boolean = false,
-) : Rec
+    override val vv: Map<String, Long> = emptyMap(),
+    override val alt: Completion? = null,
+    override val res: Boolean = false,
+) : Rec<Completion> {
+    override fun meta(stamp: Stamp, vv: Map<String, Long>, alt: Completion?, res: Boolean) = copy(stamp = stamp, vv = vv, alt = alt, res = res)
+
+    /** Ha mindkét telefonon késznek jelölték, az nem ütközés, akkor sem, ha más-más nevén. */
+    override fun content(): Any = listOf(done, deleted)
+}
 
 /** Egy alkalom átosztása (R7). Ha létezik és nincs törölve, felülírja a feladat felelősét; null = Bárki. */
 @Serializable
@@ -97,20 +156,65 @@ data class Assignment(
     val assigneeId: String?,
     override val stamp: Stamp = Stamp.ZERO,
     override val deleted: Boolean = false,
-) : Rec
+    override val vv: Map<String, Long> = emptyMap(),
+    override val alt: Assignment? = null,
+    override val res: Boolean = false,
+) : Rec<Assignment> {
+    override fun meta(stamp: Stamp, vv: Map<String, Long>, alt: Assignment?, res: Boolean) = copy(stamp = stamp, vv = vv, alt = alt, res = res)
+    override fun content(): Any = copy(stamp = Stamp.ZERO, vv = emptyMap(), alt = null, res = false)
+}
+
+/** Üzlet a bevásárlólistához (R22). */
+@Serializable
+data class Store(
+    override val id: String,
+    val name: String,
+    val order: Int = 0,
+    override val stamp: Stamp = Stamp.ZERO,
+    override val deleted: Boolean = false,
+    override val vv: Map<String, Long> = emptyMap(),
+    override val alt: Store? = null,
+    override val res: Boolean = false,
+) : Rec<Store> {
+    override fun meta(stamp: Stamp, vv: Map<String, Long>, alt: Store?, res: Boolean) = copy(stamp = stamp, vv = vv, alt = alt, res = res)
+    override fun content(): Any = copy(stamp = Stamp.ZERO, vv = emptyMap(), alt = null, res = false)
+}
+
+/** Mértékegységek a bevásárlólistához (R21); az első az alapértelmezett. */
+val ShopUnits = listOf("db", "kg", "dkg", "g", "l", "dl", "ml", "csomag", "doboz", "üveg", "tekercs")
+const val DEFAULT_UNIT = "db"
+
+/** Az induló üzletek (R22). Rögzített azonosítóval, hogy két telefonon se jöjjenek létre kétszer. */
+val DefaultStores = listOf("Emag", "Lidl", "DM", "Penny", "Piac", "Kávé")
+    .mapIndexed { i, name -> Store("store-${i + 1}", name, order = i, stamp = Stamp(1, "")) }
 
 @Serializable
 data class ShopItem(
     override val id: String,
     val name: String,
+    /** Szöveges mennyiség. Az 1.0-s verzió csak ezt ismerte; az újak is kitöltik a régebbi telefonok kedvéért. */
     val qty: String = "",
     val bought: Boolean = false,
     val boughtBy: String? = null,
     val boughtAt: Long = 0,
     val addedBy: String? = null,
+    /** Mennyiség számként (R21); null = régi tétel, csak [qty] van. */
+    val amount: Double? = null,
+    val unit: String = "",
+    /** null = Általános (R22). */
+    val storeId: String? = null,
     override val stamp: Stamp = Stamp.ZERO,
     override val deleted: Boolean = false,
-) : Rec
+    override val vv: Map<String, Long> = emptyMap(),
+    override val alt: ShopItem? = null,
+    override val res: Boolean = false,
+) : Rec<ShopItem> {
+    override fun meta(stamp: Stamp, vv: Map<String, Long>, alt: ShopItem?, res: Boolean) = copy(stamp = stamp, vv = vv, alt = alt, res = res)
+    override fun content(): Any = copy(stamp = Stamp.ZERO, vv = emptyMap(), alt = null, res = false, boughtBy = null, boughtAt = 0, addedBy = null)
+
+    /** Megjeleníthető mennyiség: „2 kg”, „1,5 l”; régi tételnél a szöveges mennyiség. */
+    val qtyText: String get() = amount?.let { Hu.amount(it, unit.ifBlank { DEFAULT_UNIT }) } ?: qty
+}
 
 /** A háztartás teljes, szinkronizált állapota. */
 @Serializable
@@ -120,14 +224,17 @@ data class HomeData(
     val completions: Map<String, Completion> = emptyMap(),
     val assignments: Map<String, Assignment> = emptyMap(),
     val shopping: Map<String, ShopItem> = emptyMap(),
+    val stores: Map<String, Store> = emptyMap(),
 ) {
     val liveMembers: List<Member> get() = members.values.filter { !it.deleted }.sortedBy { it.name.lowercase() }
     val liveTasks: List<TaskDef> get() = tasks.values.filter { !it.deleted }
     val liveShopping: List<ShopItem> get() = shopping.values.filter { !it.deleted }
+    val liveStores: List<Store> get() = stores.values.filter { !it.deleted }.sortedWith(compareBy<Store>({ it.order }, { it.name.lowercase() }))
 
     fun member(id: String?): Member? = id?.let { members[it] }?.takeIf { !it.deleted }
+    fun store(id: String?): Store? = id?.let { stores[it] }?.takeIf { !it.deleted }
 
-    fun maxStampTime(): Long = sequenceOf(members, tasks, completions, assignments, shopping)
+    fun maxStampTime(): Long = sequenceOf<Map<String, Rec<*>>>(members, tasks, completions, assignments, shopping, stores)
         .flatMap { it.values.asSequence() }
         .maxOfOrNull { it.stamp.t } ?: 0L
 }

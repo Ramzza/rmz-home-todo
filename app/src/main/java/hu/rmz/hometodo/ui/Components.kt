@@ -127,6 +127,7 @@ fun OccRow(app: AppState, o: Occ, data: HomeData, showDate: Boolean = false, ope
                 if (o.done && o.doneBy != null && o.doneBy != o.assigneeId) data.member(o.doneBy)?.let { add("kész: ${it.name}") }
             }.joinToString(" · ")
             Row(verticalAlignment = Alignment.CenterVertically) {
+                PriorityTag(o.task.prio)
                 if (o.overdue && !o.done) {
                     Text("Lejárt (${Hu.short(o.date!!)}) · ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
@@ -135,6 +136,18 @@ fun OccRow(app: AppState, o: Occ, data: HomeData, showDate: Boolean = false, ope
         }
         MemberBadge(assignee)
     }
+}
+
+/** Prioritás jelölése (R18): „P1” … „P5”, színkóddal. */
+@Composable
+fun PriorityTag(p: Int, modifier: Modifier = Modifier) {
+    Text(
+        "P$p",
+        modifier = modifier.padding(end = 6.dp),
+        color = priorityColor(p),
+        fontWeight = FontWeight.Bold,
+        style = MaterialTheme.typography.labelMedium,
+    )
 }
 
 /** Terhelés-összesítő kártya (R5): ki mennyit vállalt, mennyi van kész, mennyi van hátra. */
@@ -241,7 +254,7 @@ fun OccSheet(app: AppState, data: HomeData) {
                 OccKind.ANYTIME -> "Bármikor"
             }
             Text(
-                listOfNotNull(whenText, Hu.repeat(o.task.repeat), o.task.category.label, Hu.minutes(o.minutes)).distinct().joinToString(" · "),
+                listOfNotNull(whenText, Hu.repeat(o.task.repeat), o.task.category.label, Hu.minutes(o.minutes), "${o.task.prio}. prioritás").distinct().joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -249,6 +262,8 @@ fun OccSheet(app: AppState, data: HomeData) {
             if (o.done) {
                 val by = data.member(o.doneBy)?.name
                 Text("✓ Kész" + (by?.let { " · $it" } ?: ""), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.primary)
+                Text("Ki végezte el? (a kimutatáshoz)", Modifier.padding(top = 10.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall)
+                MemberPicker(data.liveMembers, o.doneBy, onSelect = { app.setDoneBy(o, it) }, anyLabel = "Ismeretlen")
             }
             Spacer(Modifier.height(14.dp))
             Button(onClick = { app.setDone(o, !o.done); app.sheet = null }, modifier = Modifier.fillMaxWidth()) {
@@ -269,10 +284,17 @@ fun OccSheet(app: AppState, data: HomeData) {
                 )
             }
             HorizontalDivider(Modifier.padding(vertical = 14.dp))
-            TextButton(onClick = { app.sheet = null; app.open(Overlay.EditTask(o.task.id)) }) {
-                Icon(AppIcons.Edit, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Feladat szerkesztése")
+            Row {
+                TextButton(onClick = { app.sheet = null; app.open(Overlay.EditTask(o.task.id)) }) {
+                    Icon(AppIcons.Edit, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Szerkesztés")
+                }
+                TextButton(onClick = { app.sheet = null; app.open(Overlay.EditTask(null, copyOf = o.task.id)) }, modifier = Modifier.testTag("sheetCopy")) {
+                    Icon(AppIcons.Copy, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Másolat")
+                }
             }
         }
     }

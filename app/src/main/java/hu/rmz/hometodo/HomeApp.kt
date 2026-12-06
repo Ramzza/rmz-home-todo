@@ -3,6 +3,7 @@ package hu.rmz.hometodo
 import android.app.Application
 import android.content.Context
 import android.os.Build
+import androidx.core.content.pm.PackageInfoCompat
 import hu.rmz.hometodo.data.ConfigRepo
 import hu.rmz.hometodo.data.KeyProtector
 import hu.rmz.hometodo.data.KeystoreProtector
@@ -24,11 +25,39 @@ class AppContainer(
     private val dataFile = File(ctx.filesDir, "home.json")
     val config = ConfigRepo(File(ctx.filesDir, "config.json"), protector, Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android")
 
+    /** Az alkalmazás verziója, a mentésekhez. */
+    val appVersion: String
+    private val versionCode: Long
+
+    init {
+        val info = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
+        appVersion = info?.versionName ?: "?"
+        versionCode = info?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 0
+    }
+
     val store = HomeStore(
-        initial = runCatching { json.decodeFromString(HomeData.serializer(), dataFile.readText()) }.getOrElse { HomeData() },
+        initial = loadData(),
         deviceId = config.value.value.deviceId,
         persist = { d -> dataFile.writeAtomic(json.encodeToString(HomeData.serializer(), d)) },
     )
+
+    /**
+     * Az adatfájl betöltése adatvesztés nélkül (R23):
+     * - új alkalmazásverzió első indításakor a régi fájlról másolat készül (home.v<régi verzió>.bak.json);
+     * - ha a fájl nem olvasható, félrerakjuk (home.broken-<idő>.json), és nem írjuk felül.
+     */
+    private fun loadData(): HomeData {
+        if (!dataFile.exists()) return HomeData()
+        val last = config.value.value.dataVersion
+        if (last != versionCode) {
+            runCatching { dataFile.copyTo(File(dataFile.parentFile, "home.v$last.bak.json"), overwrite = true) }
+            config.update { it.copy(dataVersion = versionCode) }
+        }
+        return runCatching { json.decodeFromString(HomeData.serializer(), dataFile.readText()) }.getOrElse {
+            runCatching { dataFile.copyTo(File(dataFile.parentFile, "home.broken-${System.currentTimeMillis()}.json")) }
+            HomeData()
+        }
+    }
 
     lateinit var sync: SyncController
         private set
@@ -42,6 +71,7 @@ class AppContainer(
     )
 
     init {
+        store.seedDefaults()
         sync = syncFactory?.invoke(this) ?: LanSync(ctx.applicationContext, engine, config, store)
     }
 }

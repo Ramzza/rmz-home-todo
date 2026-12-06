@@ -47,6 +47,24 @@ object Hu {
         }
     }
 
+    /** „2” → „2 db”, 1.5 → „1,5 kg” (R21). */
+    fun amount(a: Double, unit: String): String {
+        val n = if (a == Math.floor(a) && a < 1e12) a.toLong().toString() else "%.3f".format(java.util.Locale.ROOT, a).trimEnd('0').trimEnd('.').replace('.', ',')
+        return if (unit.isBlank()) n else "$n $unit"
+    }
+
+    /** Mennyiség szövegből: „1,5” → 1.5; érvénytelen vagy nem pozitív → null. */
+    fun parseAmount(s: String): Double? = s.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 && !it.isInfinite() }
+
+    /** „2 kg alma” → (alma, 2.0, kg); „3 zsemle” → (zsemle, 3.0, null); „tej” → (tej, null, null). */
+    fun parseShopInput(input: String): Triple<String, Double?, String?> {
+        val (q, name) = parseShop(input)
+        if (q.isEmpty()) return Triple(name, null, null)
+        val m = Regex("""^(\d+(?:[.,]\d+)?)\s*(\p{L}*)\.?$""").matchEntire(q) ?: return Triple(name, null, null)
+        val unit = m.groupValues[2].lowercase().takeIf { it.isNotEmpty() }?.let { u -> ShopUnits.firstOrNull { it == u } ?: if (u == "cs") "csomag" else u }
+        return Triple(name, parseAmount(m.groupValues[1]), unit)
+    }
+
     private val qtyRegex = Regex("""^(\d+(?:[.,]\d+)?\s*(?:kg|dkg|g|l|dl|ml|db|cs|csomag|doboz|üveg|tekercs|szál|fej|gerezd)?\.?)\s+(.+)$""", RegexOption.IGNORE_CASE)
 
     /** „2 kg alma” → ("2 kg", "alma"); „tej” → ("", "tej") (R8). */
