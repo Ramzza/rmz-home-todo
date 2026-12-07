@@ -57,6 +57,7 @@ import hu.rmz.hometodo.model.HomeData
 import hu.rmz.hometodo.model.Hu
 import hu.rmz.hometodo.model.OccKind
 import hu.rmz.hometodo.model.Planner
+import hu.rmz.hometodo.model.Search
 import hu.rmz.hometodo.model.ShopItem
 import hu.rmz.hometodo.model.ShopUnits
 import hu.rmz.hometodo.model.shopSuggestions
@@ -65,29 +66,38 @@ fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHO
 
 const val GENERAL_STORE = "Általános"
 
+/** A bevásárlólista mennyiségének alapértéke (R21): 1 db. */
+const val DEFAULT_AMOUNT = "1"
+
 /** Bevásárlólista (R8, R9, R21, R22). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
     var name by rememberSaveable { mutableStateOf("") }
-    var amount by rememberSaveable { mutableStateOf("") }
+    /** A mennyiség alapból 1 db (R21). */
+    var amount by rememberSaveable { mutableStateOf(DEFAULT_AMOUNT) }
     var unit by rememberSaveable { mutableStateOf(DEFAULT_UNIT) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<ShopItem?>(null) }
     var newStore by remember { mutableStateOf(false) }
-    val items = data.liveShopping
+    val items = data.liveShopping.filter { Search.matches(app.query, it.name) }
     val stores = data.liveStores
     val open = items.filter { !it.bought }
     val bought = items.filter { it.bought }.sortedByDescending { it.boughtAt }
     val suggestions = data.shopSuggestions()
     val next = Planner.nextShopping(data, app.today)
 
-    /** Felvétel a megadott üzletbe (null = Általános). A mennyiség kötelező (R21). */
+    /**
+     * Felvétel a megadott üzletbe (null = Általános). A mennyiség kötelező, alapból 1 db (R21);
+     * ha a mennyiség mező az alapértéken (vagy üresen) maradt, a beírt „2 kg alma” mennyisége számít.
+     */
     fun add(storeId: String?) {
         val (parsedName, parsedAmount, parsedUnit) = Hu.parseShopInput(name)
-        val n = if (amount.isBlank() && parsedAmount != null) parsedName else name.trim()
-        val a = if (amount.isBlank()) parsedAmount else Hu.parseAmount(amount)
-        val u = if (amount.isBlank() && parsedUnit != null) parsedUnit else unit
+        val untouched = amount.isBlank() || (amount == DEFAULT_AMOUNT && unit == DEFAULT_UNIT)
+        val useParsed = untouched && parsedAmount != null
+        val n = if (useParsed) parsedName else name.trim()
+        val a = if (useParsed) parsedAmount else Hu.parseAmount(amount)
+        val u = if (useParsed && parsedUnit != null) parsedUnit else unit
         error = when {
             n.isBlank() -> "Mit kell venni?"
             a == null -> "A mennyiség kötelező (pozitív szám)."
@@ -95,7 +105,7 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
         }
         if (error != null) return
         app.addShop(n, a!!, u, storeId)
-        name = ""; amount = ""; unit = DEFAULT_UNIT
+        name = ""; amount = DEFAULT_AMOUNT; unit = DEFAULT_UNIT
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
@@ -111,12 +121,14 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
                             else -> next.date?.let { dayHeader(it, app.today) } ?: "bármikor"
                         }
                         Text("Következő bevásárlás: ${next.task.title}", style = MaterialTheme.typography.titleSmall)
+                        val shop = data.openShopItems(next.task.storeId).size
+                        val where = data.store(next.task.storeId)?.name?.let { " ($it)" } ?: ""
                         Text(
-                            "$whenText · ${data.member(next.assigneeId)?.name ?: "Bárki"} · ${Hu.minutes(next.minutes)} · ${open.size} tétel",
+                            "$whenText · ${data.member(next.assigneeId)?.name ?: "Bárki"} · ${Hu.minutes(next.minutes)} · $shop tétel$where",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     } else {
-                        Text("${open.size} tétel a listán", style = MaterialTheme.typography.titleSmall)
+                        Text("${data.openShopItems(null).size} tétel a listán", style = MaterialTheme.typography.titleSmall)
                         Text(
                             "Tipp: vegyél fel egy Bevásárlás feladatot (pl. hetente szombaton), így a heti tervben és a terhelésben is látszik.",
                             style = MaterialTheme.typography.bodySmall,
@@ -170,7 +182,7 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
                 items(suggestions, key = { it.id }) { s ->
                     AssistChip(onClick = {
                         name = s.name
-                        amount = s.amount?.let { Hu.amount(it, "") } ?: ""
+                        amount = s.amount?.let { Hu.amount(it, "") } ?: DEFAULT_AMOUNT
                         unit = s.unit.ifBlank { DEFAULT_UNIT }
                         error = null
                     }, label = { Text("+ ${s.name}") })
@@ -179,7 +191,7 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
         }
         if (open.isEmpty()) {
             item(key = "h-open") { SectionTitle("Megvenni", "0 tétel") }
-            item(key = "e-open") { EmptyHint("A lista üres.") }
+            item(key = "e-open") { EmptyHint(if (app.query.isNotBlank()) "Nincs találat: „${app.query.trim()}”" else "A lista üres.") }
         }
         // Üzletenként csoportosítva, a végén az Általános.
         val groups = stores.map { it.id to it.name } + listOf<Pair<String?, String>>(null to GENERAL_STORE)

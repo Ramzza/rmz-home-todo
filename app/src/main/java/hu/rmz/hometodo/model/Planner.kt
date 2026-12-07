@@ -141,19 +141,27 @@ object Planner {
     }
 
     /** A „Ma” nézet tartalma (R3). */
-    fun today(data: HomeData, today: LocalDate, startOfTodayMillis: Long): TodayPlan {
-        val overdue = data.liveTasks
+    fun today(data: HomeData, today: LocalDate, startOfTodayMillis: Long): TodayPlan =
+        day(data, today, today, startOfTodayMillis, Long.MAX_VALUE)
+
+    /**
+     * Egy tetszőleges nap terve a „Ma” fülön (R28): a nap alkalmai, a hét „heti 1×” teendői és a határidő nélküliek.
+     * Lejárt teendő csak a mai napon látszik. A határidő nélküliek közül az elvégzettek csak azon a napon,
+     * amikor elvégezték ([dayStartMillis], [dayEndMillis] között).
+     */
+    fun day(data: HomeData, day: LocalDate, today: LocalDate, dayStartMillis: Long, dayEndMillis: Long): TodayPlan {
+        val overdue = if (day != today) emptyList() else data.liveTasks
             .filter { it.repeat.type == RepeatType.ONCE && startDate(it.repeat) < today }
             .map { occ(data, it, OccKind.DATED, startDate(it.repeat), overdue = true) }
             .filter { !it.done }
         val anytime = data.liveTasks
             .filter { it.repeat.type == RepeatType.ANYTIME }
             .map { occ(data, it, OccKind.ANYTIME, null) }
-            .filter { !it.done || it.doneAt >= startOfTodayMillis }
+            .filter { !it.done || (it.doneAt >= dayStartMillis && it.doneAt < dayEndMillis) }
         return TodayPlan(
             overdue = sortOccs(overdue, data),
-            today = sortOccs(dated(data, today, today), data),
-            thisWeek = sortOccs(weekFlex(data, today.monday()), data),
+            today = sortOccs(dated(data, day, day), data),
+            thisWeek = sortOccs(weekFlex(data, day.monday()), data),
             anytime = sortOccs(anytime, data),
         )
     }
@@ -248,10 +256,12 @@ object Planner {
     }
 }
 
-/** A feladatlista rendezése (R25). */
+/**
+ * A feladatlista rendezése (R25). Az 1.4.0-tól nincs ABC szerinti rendezés: a régi beállítás
+ * („ALPHA”) ismeretlen értékként prioritás szerintire áll vissza.
+ */
 enum class TaskSort(val label: String) {
     PRIORITY("Prioritás"),
-    ALPHA("ABC"),
     DUE("Határidő"),
 }
 
@@ -262,7 +272,6 @@ val byTitleHu: Comparator<String> = Comparator { a, b -> huCollator.compare(a.tr
 /**
  * Feladatok rendezése a választott szempont szerint.
  * - Prioritás: prioritás, majd cím ([onceByDate] esetén elöl a nap, mint az egyszeri teendők listájában eddig).
- * - ABC: cím szerint, magyar ábécé szerint.
  * - Határidő: a legközelebbi határidő elöl, a határidő nélküliek a végén ([Planner.nextDue]).
  */
 fun sortTasks(tasks: List<TaskDef>, sort: TaskSort, data: HomeData, today: LocalDate, onceByDate: Boolean = false): List<TaskDef> {
@@ -271,7 +280,6 @@ fun sortTasks(tasks: List<TaskDef>, sort: TaskSort, data: HomeData, today: Local
         TaskSort.PRIORITY ->
             if (onceByDate) tasks.sortedWith(compareBy<TaskDef>({ Planner.startDate(it.repeat) }, { it.prio }).then(title))
             else tasks.sortedWith(compareBy<TaskDef> { it.prio }.then(title))
-        TaskSort.ALPHA -> tasks.sortedWith(title.thenBy { it.prio })
         TaskSort.DUE -> {
             val due = tasks.associate { it.id to Planner.nextDue(data, it, today) }
             tasks.sortedWith(compareBy<TaskDef, LocalDate?>(nullsLast()) { due[it.id] }.thenBy { it.prio }.then(title))

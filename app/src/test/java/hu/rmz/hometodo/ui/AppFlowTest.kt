@@ -52,6 +52,8 @@ class AppFlowTest {
     val rule = createComposeRule()
 
     private val today = LocalDate.of(2026, 12, 1) // kedd
+    /** A telefon órája szerinti mai nap; a tesztek léptethetik (R29). */
+    private var clock = today
     private lateinit var app: AppState
     private lateinit var sync: NoopSync
 
@@ -62,7 +64,7 @@ class AppFlowTest {
         // Az óra a rögzített „ma” napján jár, így a kimutatás hete sem függ a valódi dátumtól.
         var t = today.atTime(9, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         val c = AppContainer(ctx, PlainKeyProtector, syncFactory = { NoopSync().also { sync = it } }, now = { t++ })
-        app = AppState(c, clockToday = { today })
+        app = AppState(c, clockToday = { clock })
         rule.setContent { HomeTheme { AppRoot(app) } }
     }
 
@@ -174,7 +176,7 @@ class AppFlowTest {
         createHousehold()
         tapTag("tab:SHOPPING")
         rule.onNodeWithTag("shopName").performTextInput("alma")
-        rule.onNodeWithTag("shopAmount").performTextInput("2")
+        rule.onNodeWithTag("shopAmount").performTextReplacement("2")
         tapTag("unit:kg")
         tapTag("addTo:Lidl")
         rule.onNodeWithTag("storeGroup:Lidl").assertIsDisplayed()
@@ -187,16 +189,25 @@ class AppFlowTest {
     }
 
     @Test
-    fun shoppingQuantityIsRequiredAndDefaultsToPiecesInGeneral() {
+    fun shoppingQuantityDefaultsToOnePieceAndIsRequired() {
         createHousehold()
         tapTag("tab:SHOPPING")
+        // alapból 1 db
+        rule.onNodeWithTag("shopAmount").assert(hasText("1"))
+        rule.onNodeWithTag("shopName").performTextInput("kenyér")
+        tapTag("addTo:$GENERAL_STORE")
+        val bread = app.store.data.value.liveShopping.single()
+        assertEquals(listOf("kenyér", 1.0, "db", null), listOf(bread.name, bread.amount, bread.unit, bread.storeId))
+        rule.onNodeWithTag("shopAmount").assert(hasText("1"))
+        // kitörölt mennyiséggel nem kerül fel
         rule.onNodeWithTag("shopName").performTextInput("tej")
+        rule.onNodeWithTag("shopAmount").performTextReplacement("")
         tapTag("addTo:$GENERAL_STORE")
         rule.onNodeWithTag("shopError").assertIsDisplayed()
-        assertTrue(app.store.data.value.liveShopping.isEmpty())
+        assertEquals(1, app.store.data.value.liveShopping.size)
         rule.onNodeWithTag("shopAmount").performTextInput("3")
         tapTag("addTo:$GENERAL_STORE")
-        val item = app.store.data.value.liveShopping.single()
+        val item = app.store.data.value.liveShopping.single { it.name == "tej" }
         assertEquals(listOf("tej", 3.0, "db", null), listOf(item.name, item.amount, item.unit, item.storeId))
         rule.onNodeWithTag("storeGroup:$GENERAL_STORE").assertIsDisplayed()
         // gyors beírás mennyiséggel együtt
@@ -215,7 +226,6 @@ class AppFlowTest {
         app.store.edit { addStore("Rossmann") }
         rule.waitForIdle()
         rule.onNodeWithTag("shopName").performTextInput("sampon")
-        rule.onNodeWithTag("shopAmount").performTextInput("1")
         tapTag("addTo:Rossmann")
         rule.onNodeWithTag("storeGroup:Rossmann").assertIsDisplayed()
     }
@@ -331,8 +341,9 @@ class AppFlowTest {
     fun taskListSortIsSelectableAndRemembered() {
         createHousehold()
         tapTag("tab:TASKS")
-        tapTag("sort:ALPHA")
-        assertEquals(TaskSort.ALPHA, app.config.value.value.taskSort)
+        // ABC szerinti rendezés nincs (1.4.0)
+        rule.onNodeWithTag("sort:ALPHA").assertDoesNotExist()
+        rule.onNodeWithTag("sort:PRIORITY").assertIsSelected()
         rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("task:Porszívózás"))
         rule.onNodeWithTag("task:Porszívózás").assert(!hasText("Következő", substring = true))
         rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("sort:DUE"))
@@ -357,6 +368,120 @@ class AppFlowTest {
         tapTag("occ:$title")
         tapTag("sheetSkip")
         assertTrue(Planner.today(app.store.data.value, today, 0).today.none { it.skipped })
+    }
+
+    /** R28: a Ma fülön más nap is megnézhető és tervezhető; alapból a mai nap. */
+    @Test
+    fun todayTabCanShowAndPlanAnotherDay() {
+        createHousehold()
+        rule.onNodeWithTag("dayPick").assert(hasText("Ma", substring = true))
+        rule.onNodeWithTag("dayToday").assertDoesNotExist()
+        tapTag("dayNext")
+        rule.onNodeWithTag("dayPick").assert(hasText("Holnap · Szerda, dec. 2."))
+        rule.onNodeWithTag("load:Teendők: Holnap · Szerda, dec. 2.").assertIsDisplayed()
+        // szerdán locsolás van, a hétfő-csütörtöki szemétlevitel nincs
+        rule.onNodeWithTag("occ:Növények locsolása").assertIsDisplayed()
+        rule.onNodeWithTag("occ:Szemét levitele").assertDoesNotExist()
+        // az új feladat a választott napra kerül
+        tapTag("fab")
+        rule.onNodeWithTag("title").performTextInput("Csomag átvétele")
+        tapTag("save")
+        assertEquals(today.plusDays(1).toString(), app.store.data.value.liveTasks.single { it.title == "Csomag átvétele" }.repeat.start)
+        rule.onNodeWithTag("occ:Csomag átvétele").assertIsDisplayed()
+        // a holnapi feladat előre kipipálható
+        tapTag("check:Csomag átvétele")
+        assertTrue(Planner.dated(app.store.data.value, today.plusDays(1), today.plusDays(1)).single { it.task.title == "Csomag átvétele" }.done)
+        tapTag("dayToday")
+        rule.onNodeWithTag("dayPick").assert(hasText("Ma", substring = true))
+        rule.onNodeWithTag("occ:Csomag átvétele").assertDoesNotExist()
+        tapTag("dayPrev")
+        rule.onNodeWithTag("dayPick").assert(hasText("Tegnap", substring = true))
+    }
+
+    /** R29: a határidőig el nem végzett egyszeri teendő a következő napra kerül. */
+    @Test
+    fun unfinishedOneTimeTaskMovesToTheNextDay() {
+        createHousehold()
+        tapTag("fab")
+        rule.onNodeWithTag("title").performTextInput("Csekk befizetése")
+        tapTag("save")
+        clock = today.plusDays(2)
+        app.refreshToday()
+        rule.waitForIdle()
+        val t = app.store.data.value.liveTasks.single { it.title == "Csekk befizetése" }
+        assertEquals(clock.toString(), t.repeat.start)
+        assertEquals(today.toString(), t.carriedFrom)
+        rule.onNodeWithTag("occ:Csekk befizetése").assertIsDisplayed()
+        rule.onNodeWithText("Lejárt").assertDoesNotExist()
+        tapTag("tab:TASKS")
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("task:Csekk befizetése"))
+        rule.onNodeWithTag("task:Csekk befizetése").assert(hasText("áthozva (dec. 1.)", substring = true))
+    }
+
+    /** R30: keresés a feladatok között, ékezet nélkül is. */
+    @Test
+    fun searchFiltersTheCurrentList() {
+        createHousehold()
+        tapTag("tab:TASKS")
+        tapTag("search")
+        rule.onNodeWithTag("searchField").performTextInput("porszivo")
+        rule.onNodeWithTag("task:Porszívózás").assertIsDisplayed()
+        rule.onNodeWithTag("task:Mosogatás / mosogatógép").assertDoesNotExist()
+        rule.onNodeWithTag("searchField").performTextReplacement("nincs ilyen")
+        rule.onNodeWithText("Nincs találat", substring = true).assertIsDisplayed()
+        // a Ma fülön is szűr
+        rule.onNodeWithTag("searchField").performTextReplacement("mosogat")
+        tapTag("tab:TODAY")
+        rule.onNodeWithTag("occ:Mosogatás / mosogatógép").assertIsDisplayed()
+        rule.onNodeWithTag("occ:Növények locsolása").assertDoesNotExist()
+        tapTag("search")
+        rule.onNodeWithTag("searchField").assertDoesNotExist()
+        assertEquals("", app.query)
+    }
+
+    /** R32: tömör nézetben a részletek (idő, prioritás) rejtve vannak; a beállítás megmarad. */
+    @Test
+    fun compactViewHidesDetails() {
+        createHousehold()
+        val title = "Mosogatás / mosogatógép"
+        rule.onNodeWithTag("occ:$title").assert(hasText("15 perc", substring = true))
+        tapTag("compact")
+        assertTrue(app.config.value.value.compact)
+        rule.onNodeWithTag("occ:$title").assert(!hasText("15 perc", substring = true))
+        rule.onNodeWithTag("occ:$title").assert(!hasText("P2", substring = true))
+        tapTag("tab:TASKS")
+        rule.onNodeWithTag("task:$title").assert(!hasText("15 perc", substring = true))
+        tapTag("compact")
+        assertTrue(!app.config.value.value.compact)
+        rule.onNodeWithTag("task:$title").assert(hasText("15 perc", substring = true))
+    }
+
+    /** R9: a Bevásárlás feladatnál kiválasztható az üzlet, és annak a tételszáma látszik. */
+    @Test
+    fun shoppingTaskShowsItsStoreItemCount() {
+        createHousehold()
+        val lidl = app.store.data.value.liveStores.first { it.name == "Lidl" }.id
+        app.addShop("alma", 2.0, "kg", lidl)
+        app.addShop("tej", 1.0, "l", lidl)
+        app.addShop("sampon", 1.0, "db", null)
+        tapTag("tab:TASKS")
+        tapTask("Nagybevásárlás")
+        tapTag("taskStore:Lidl")
+        tapTag("save")
+        assertEquals(lidl, app.store.data.value.liveTasks.single { it.title == "Nagybevásárlás" }.storeId)
+        tapTag("tab:WEEK")
+        rule.onNodeWithTag("weekList").performScrollToNode(hasTestTag("occ:Nagybevásárlás"))
+        rule.onNodeWithTag("occ:Nagybevásárlás").assert(hasText("2 tétel (Lidl)", substring = true))
+        tapTag("tab:SHOPPING")
+        rule.onNodeWithText("2 tétel (Lidl)", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun sheetOffersSendingToCalendar() {
+        createHousehold()
+        tapTag("occ:Mosogatás / mosogatógép")
+        tapTag("sheetCalendar")
+        assertEquals("Mosogatás / mosogatógép", app.calendarFor?.task?.title)
     }
 
     @Test

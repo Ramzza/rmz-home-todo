@@ -50,6 +50,7 @@ import hu.rmz.hometodo.model.Load
 import hu.rmz.hometodo.model.Member
 import hu.rmz.hometodo.model.Occ
 import hu.rmz.hometodo.model.OccKind
+import hu.rmz.hometodo.model.RepeatType
 import hu.rmz.hometodo.model.recurring
 import java.time.LocalDate
 
@@ -101,30 +102,38 @@ fun EmptyHint(text: String) {
 
 /** Egy alkalom sora: egy érintéssel kipipálható (R6). */
 @Composable
-fun OccRow(app: AppState, o: Occ, data: HomeData, showDate: Boolean = false, openShop: Int = 0, dim: Boolean = false) {
+fun OccRow(app: AppState, o: Occ, data: HomeData, showDate: Boolean = false, dim: Boolean = false) {
     val assignee = data.member(o.assigneeId)
+    val compact = app.compact
     Row(
         Modifier.fillMaxWidth().clickable { app.sheet = o }.alpha(if (dim && !o.done) 0.65f else 1f).padding(start = 4.dp, end = 16.dp, top = 2.dp, bottom = 2.dp)
             .testTag("occ:${o.task.title}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(checked = o.done, onCheckedChange = { app.toggle(o) }, modifier = Modifier.testTag("check:${o.task.title}"))
-        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+        Column(Modifier.weight(1f).padding(vertical = if (compact) 2.dp else 6.dp)) {
             Text(
                 o.task.title,
                 style = MaterialTheme.typography.bodyLarge,
                 textDecoration = if (o.closed) TextDecoration.LineThrough else null,
-                color = if (o.closed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
+                color = when {
+                    o.closed -> MaterialTheme.colorScheme.onSurfaceVariant
+                    compact && o.overdue -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = if (compact) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            // Tömör nézetben a részletek (prioritás, idő, kategória…) rejtve vannak (R32).
+            if (compact) return@Column
+            val shop = if (o.task.category == Category.SHOPPING && !o.closed) shopCountText(data, o.task.storeId) else null
             val meta = buildList {
                 if (o.skipped) add("⏭ Kihagyva")
                 add(o.task.category.emoji)
                 if (showDate && o.date != null && o.kind == OccKind.DATED) add(Hu.short(o.date))
                 if (o.minutes > 0) add(Hu.minutes(o.minutes))
                 if (o.task.repeat.type.recurring) add("↻")
-                if (o.task.category == Category.SHOPPING && openShop > 0 && !o.closed) add("$openShop tétel a listán")
+                if (shop != null) add(shop)
                 if (o.done && o.doneBy != null && o.doneBy != o.assigneeId) data.member(o.doneBy)?.let { add("kész: ${it.name}") }
             }.joinToString(" · ")
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -137,6 +146,13 @@ fun OccRow(app: AppState, o: Occ, data: HomeData, showDate: Boolean = false, ope
         }
         MemberBadge(assignee)
     }
+}
+
+/** A Bevásárlás feladat üzletének (vagy a teljes listának) nyitott tételszáma (R9); üres listánál null. */
+fun shopCountText(data: HomeData, storeId: String?): String? {
+    val n = data.openShopItems(storeId).size
+    if (n == 0) return null
+    return data.store(storeId)?.let { "$n tétel (${it.name})" } ?: "$n tétel a listán"
 }
 
 /** Prioritás jelölése (R18): „P1” … „P5”, színkóddal. */
@@ -260,6 +276,24 @@ fun OccSheet(app: AppState, data: HomeData) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (o.task.notes.isNotBlank()) Text(o.task.notes, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+            o.task.carriedFrom?.takeIf { o.task.repeat.type == RepeatType.ONCE }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let {
+                Text("Eredeti határidő: ${Hu.short(it)} (nem készült el, ezért áthozva)", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            if (o.task.category == Category.SHOPPING) {
+                // A feladat üzletének nyitott tételei (R9).
+                val items = data.openShopItems(o.task.storeId).sortedBy { it.name.lowercase() }
+                val where = data.store(o.task.storeId)?.name ?: "Bevásárlólista"
+                Text(
+                    if (items.isEmpty()) "$where: nincs nyitott tétel" else "$where: ${items.size} tétel",
+                    Modifier.padding(top = 8.dp).testTag("sheetShop"), style = MaterialTheme.typography.titleSmall,
+                )
+                if (items.isNotEmpty()) {
+                    Text(
+                        items.take(30).joinToString(", ") { "${it.name} (${it.qtyText})" } + if (items.size > 30) " …" else "",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (o.done) {
                 val by = data.member(o.doneBy)?.name
                 Text("✓ Kész" + (by?.let { " · $it" } ?: ""), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.primary)
@@ -314,6 +348,12 @@ fun OccSheet(app: AppState, data: HomeData) {
                     Spacer(Modifier.width(8.dp))
                     Text("Másolat")
                 }
+            }
+            // Naptárba küldés (R31): nap, időpont, emlékeztető.
+            TextButton(onClick = { app.sheet = null; app.calendarFor = o }, modifier = Modifier.testTag("sheetCalendar")) {
+                Icon(AppIcons.Event, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Naptárba (Google Naptár)")
             }
         }
     }

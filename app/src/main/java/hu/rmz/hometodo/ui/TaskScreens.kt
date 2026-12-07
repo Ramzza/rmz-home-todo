@@ -21,8 +21,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -32,7 +30,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -66,9 +63,7 @@ import hu.rmz.hometodo.model.TaskDef
 import hu.rmz.hometodo.model.TaskSort
 import hu.rmz.hometodo.model.sortTasks
 import hu.rmz.hometodo.model.newId
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 
 /**
  * Az összes feladat gyakoriság (alapból) vagy kategória szerint; az egyszeriek külön (R1, R17).
@@ -76,7 +71,7 @@ import java.time.ZoneOffset
  */
 @Composable
 fun TasksScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
-    val tasks = data.liveTasks
+    val tasks = data.liveTasks.filter(app::matchesQuery)
     val today = app.today
     val sort = app.config.value.collectAsState().value.taskSort
     var byCategory by rememberSaveable { mutableStateOf(false) }
@@ -101,7 +96,9 @@ fun TasksScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
                 }
             }
         }
-        if (tasks.isEmpty()) item { EmptyHint("Még nincs feladat. Vegyél fel egyet a + gombbal.") }
+        if (tasks.isEmpty()) item {
+            EmptyHint(if (app.query.isNotBlank()) "Nincs találat: „${app.query.trim()}”" else "Még nincs feladat. Vegyél fel egyet a + gombbal.")
+        }
         if (byCategory) {
             for (cat in Category.entries) {
                 val list = sortTasks(tasks.filter { it.category == cat }, sort, data, today)
@@ -138,17 +135,22 @@ fun TasksScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
 
 @Composable
 private fun TaskRow(app: AppState, data: HomeData, t: TaskDef, showOnceDate: Boolean = false, dim: Boolean = false, due: LocalDate? = null) {
+    val compact = app.compact
     Row(
         Modifier.fillMaxWidth().clickable { app.open(Overlay.EditTask(t.id)) }.alpha(if (dim) 0.6f else 1f)
-            .padding(horizontal = 16.dp, vertical = 10.dp).testTag("task:${t.title}"),
+            .padding(horizontal = 16.dp, vertical = if (compact) 6.dp else 10.dp).testTag("task:${t.title}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PriorityTag(t.prio)
+        // Tömör nézetben csak a cím és a felelős látszik (R32).
+        if (!compact) PriorityTag(t.prio)
         Column(Modifier.weight(1f)) {
             Text(t.title, style = MaterialTheme.typography.bodyLarge)
+            if (compact) return@Column
             val repeat = if (t.repeat.type == RepeatType.ONCE && showOnceDate) Hu.dayName(Planner.startDate(t.repeat)) + ", " + Hu.short(Planner.startDate(t.repeat)) else Hu.repeat(t.repeat)
+            val store = if (t.category == Category.SHOPPING) data.store(t.storeId)?.name else null
+            val carried = t.carriedFrom?.takeIf { t.repeat.type == RepeatType.ONCE }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             Text(
-                listOfNotNull(t.category.emoji, repeat, Hu.minutes(t.minutes)).joinToString(" · "),
+                listOfNotNull(t.category.emoji, repeat, Hu.minutes(t.minutes), store?.let { "🏬 $it" }, carried?.let { "áthozva (${Hu.short(it)})" }).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -165,9 +167,6 @@ private fun TaskRow(app: AppState, data: HomeData, t: TaskDef, showOnceDate: Boo
         MemberBadge(data.member(t.assigneeId))
     }
 }
-
-private fun LocalDate.toUtcMillis() = atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
-private fun Long.utcToDate(): LocalDate = Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()
 
 /** Feladat létrehozása / szerkesztése (R1, R2). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -192,6 +191,8 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
     var days by remember { mutableStateOf(src?.repeat?.days?.toSet() ?: setOf(start.dayOfWeek.value)) }
     var dayOfMonth by remember { mutableStateOf((src?.repeat?.dayOfMonth ?: start.dayOfMonth).toString()) }
     var notes by remember { mutableStateOf(src?.notes ?: "") }
+    /** Bevásárlás feladatnál az üzlet (R9); null = a teljes lista. */
+    var storeId by remember { mutableStateOf(src?.storeId?.takeIf { data.store(it) != null }) }
     var pickDate by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -208,8 +209,12 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
             days = if (type == RepeatType.WEEKLY) days.sorted().ifEmpty { listOf(start.dayOfWeek.value) } else emptyList(),
             dayOfMonth = if (type == RepeatType.MONTHLY) dayOfMonth.toIntOrNull()?.coerceIn(1, 31) ?: start.dayOfMonth else 1,
         )
-        return (existing ?: TaskDef(newId(), title, repeat = repeat)).copy(
+        val base = existing ?: TaskDef(newId(), title, repeat = repeat)
+        // Ha a napot kézzel átállítják, az már nem „áthozott” határidő (R29).
+        val carried = base.carriedFrom?.takeIf { repeat.type == RepeatType.ONCE && repeat.start == base.repeat.start && existing != null }
+        return base.copy(
             title = title, category = category, assigneeId = assignee, minutes = minutes.toIntOrNull() ?: 0, repeat = repeat, notes = notes.trim(), priority = priority,
+            storeId = if (category == Category.SHOPPING) storeId else null, carriedFrom = carried,
         )
     }
 
@@ -242,6 +247,17 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
             Label("Kategória")
             ChipRow {
                 Category.entries.forEach { c -> FilterChip(selected = category == c, onClick = { category = c }, label = { Text("${c.emoji} ${c.label}") }, modifier = Modifier.testTag("cat:${c.name}")) }
+            }
+            if (category == Category.SHOPPING) {
+                Label("Melyik üzlet?")
+                ChipRow {
+                    FilterChip(selected = storeId == null, onClick = { storeId = null }, label = { Text("Teljes lista") }, modifier = Modifier.testTag("taskStore:all"))
+                    data.liveStores.forEach { st ->
+                        FilterChip(selected = storeId == st.id, onClick = { storeId = st.id }, label = { Text(st.name) }, modifier = Modifier.testTag("taskStore:${st.name}"))
+                    }
+                }
+                val n = data.openShopItems(storeId).size
+                Hint("A feladatnál ${data.store(storeId)?.let { "a(z) ${it.name} üzlet" } ?: "a teljes bevásárlólista"} nyitott tételeinek száma látszik (most $n).")
             }
             if (src != null && existing == null) Hint("Másolat: módosítsd, amit kell (pl. a napot vagy a felelőst), majd mentsd. Az eredeti feladat nem változik.")
             Label("Prioritás (1 = legfontosabb, 5 = ráér)")
@@ -329,17 +345,10 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
     }
 
     if (pickDate) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = start.toUtcMillis())
-        DatePickerDialog(
-            onDismissRequest = { pickDate = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    state.selectedDateMillis?.let { start = it.utcToDate(); if (type == RepeatType.MONTHLY) dayOfMonth = start.dayOfMonth.toString() }
-                    pickDate = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { pickDate = false }) { Text("Mégse") } },
-        ) { DatePicker(state) }
+        HuDatePickerDialog(start, onDismiss = { pickDate = false }) { d ->
+            start = d
+            if (type == RepeatType.MONTHLY) dayOfMonth = d.dayOfMonth.toString()
+        }
     }
     if (confirmDelete && existing != null) {
         AlertDialog(
