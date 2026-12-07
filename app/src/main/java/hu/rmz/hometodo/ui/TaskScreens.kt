@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import hu.rmz.hometodo.model.Category
+import hu.rmz.hometodo.model.CustomRepeat
 import hu.rmz.hometodo.model.FreqGroup
 import hu.rmz.hometodo.model.OccKind
 import hu.rmz.hometodo.model.PRIORITY_DEFAULT
@@ -59,6 +60,7 @@ import hu.rmz.hometodo.model.HomeData
 import hu.rmz.hometodo.model.Hu
 import hu.rmz.hometodo.model.Planner
 import hu.rmz.hometodo.model.Repeat
+import hu.rmz.hometodo.model.RepeatUnit
 import hu.rmz.hometodo.model.RepeatType
 import hu.rmz.hometodo.model.TaskDef
 import hu.rmz.hometodo.model.TaskSort
@@ -182,7 +184,11 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
     var priority by remember { mutableStateOf(src?.prio ?: PRIORITY_DEFAULT) }
     var type by remember { mutableStateOf(src?.repeat?.type ?: RepeatType.ONCE) }
     var start by remember { mutableStateOf(src?.let { Planner.startDate(it.repeat) } ?: overlay.date ?: today) }
-    var interval by remember { mutableStateOf((src?.repeat?.interval ?: 1).toString()) }
+    /** Egyéni ismétlődés (R27); az évenkénti feladat így nyílik meg újra, a többi a saját típusával. */
+    val srcYears = src?.repeat?.let(CustomRepeat::yearsOf)
+    var custom by remember { mutableStateOf(srcYears != null) }
+    var unit by remember { mutableStateOf(if (srcYears != null) RepeatUnit.YEAR else RepeatUnit.MONTH) }
+    var interval by remember { mutableStateOf((srcYears ?: src?.repeat?.interval ?: 1).toString()) }
     var days by remember { mutableStateOf(src?.repeat?.days?.toSet() ?: setOf(start.dayOfWeek.value)) }
     var dayOfMonth by remember { mutableStateOf((src?.repeat?.dayOfMonth ?: start.dayOfMonth).toString()) }
     var notes by remember { mutableStateOf(src?.notes ?: "") }
@@ -194,8 +200,8 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
 
     fun build(): TaskDef? {
         if (title.isBlank()) return null
-        val n = interval.toIntOrNull()?.coerceIn(1, 365) ?: 1
-        val repeat = Repeat(
+        val n = interval.toIntOrNull()?.coerceIn(1, CustomRepeat.MAX_INTERVAL) ?: 1
+        val repeat = if (custom) CustomRepeat.of(n, unit, start) else Repeat(
             type = type,
             start = start.toString(),
             interval = if (type in setOf(RepeatType.EVERY_N_DAYS, RepeatType.WEEKLY, RepeatType.WEEKLY_ANY, RepeatType.MONTHLY)) n else 1,
@@ -262,9 +268,22 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
             )
             Label("Ismétlődés")
             ChipRow {
-                RepeatType.entries.forEach { t -> FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.label) }, modifier = Modifier.testTag("repeat:${t.name}")) }
+                RepeatType.entries.forEach { t ->
+                    FilterChip(selected = !custom && type == t, onClick = { type = t; custom = false }, label = { Text(t.label) }, modifier = Modifier.testTag("repeat:${t.name}"))
+                }
+                FilterChip(selected = custom, onClick = { custom = true }, label = { Text("Egyéni") }, modifier = Modifier.testTag("repeat:CUSTOM"))
             }
-            when (type) {
+            if (custom) {
+                Hint("Pl. vízszűrő csere évente, vagy valami 3 havonta. Az első alkalom a lent megadott nap, onnan ismétlődik.")
+                ChipRow {
+                    RepeatUnit.entries.forEach { u -> FilterChip(selected = unit == u, onClick = { unit = u }, label = { Text(u.label) }, modifier = Modifier.testTag("unit:${u.name}")) }
+                }
+                NumberField("Hány ${unit.label}?", interval, Modifier.testTag("interval")) { interval = it }
+                Text(
+                    "Ismétlődés: " + Hu.repeat(CustomRepeat.of(interval.toIntOrNull() ?: 1, unit, start)),
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("customPreview"),
+                )
+            } else when (type) {
                 RepeatType.EVERY_N_DAYS -> NumberField("Hány naponta?", interval) { interval = it }
                 RepeatType.WEEKLY -> {
                     ChipRow {
@@ -285,8 +304,14 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
                 RepeatType.ANYTIME -> Hint("Határidő nélküli teendő vagy cél: a Ma nézetben a „Bármikor / célok” részben marad, amíg kész nem lesz.")
                 else -> {}
             }
-            if (type != RepeatType.ANYTIME) {
-                Label(if (type == RepeatType.ONCE) "Határidő / nap" else "Kezdődik")
+            if (custom || type != RepeatType.ANYTIME) {
+                Label(
+                    when {
+                        custom -> "Első alkalom"
+                        type == RepeatType.ONCE -> "Határidő / nap"
+                        else -> "Kezdődik"
+                    },
+                )
                 ChipRow {
                     FilterChip(selected = start == today, onClick = { start = today }, label = { Text("Ma") })
                     FilterChip(selected = start == today.plusDays(1), onClick = { start = today.plusDays(1) }, label = { Text("Holnap") })
@@ -339,9 +364,9 @@ private fun ChipRow(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun NumberField(label: String, value: String, onChange: (String) -> Unit) {
+private fun NumberField(label: String, value: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
     OutlinedTextField(
         value, { v -> onChange(v.filter(Char::isDigit).take(3)) }, label = { Text(label) }, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = modifier.fillMaxWidth(),
     )
 }
