@@ -58,7 +58,13 @@ Követelmények: JDK 17+ (25-tel tesztelve), Android SDK `platforms;android-37.2
 ./gradlew :app:assembleRelease     # app/build/outputs/apk/release/app-release.apk
 ```
 
-A release APK a debug kulccsal van aláírva, így közvetlenül telepíthető (a Play Store-hoz saját kulcs kell). Fontos: frissítéskor ugyanazzal a kulccsal aláírt APK kell, különben a rendszer nem engedi felülírni.
+### Aláírás
+
+A release APK az alkalmazás saját kulcsával van aláírva (az 1.2.0-tól), így közvetlenül telepíthető. **Frissítéskor ugyanazzal a kulccsal aláírt APK kell**, különben az Android nem engedi felülírni a telepített appot, és csak törlés + újratelepítés marad (az adatok a *Biztonsági mentés* fájlból visszaállíthatók).
+
+- A kulcs a `signing/` mappában van (`release.jks` + `signing.properties` a jelszavakkal). Ez a mappa nincs gitben: **készíts róla mentést** a repón kívülre (pl. jelszókezelő vagy felhő).
+- Kulcs nélkül a `assembleRelease` helyben hibával leáll, hogy véletlenül se készüljön más kulccsal aláírt APK. CI-ban (`CI=true`) a debug kulccsal ír alá, mert ott csak a build ellenőrzése a cél; azt az APK-t ne telepítsd.
+- Az 1.0.0 és az 1.1.0 egy azóta elveszett debug kulccsal készült, ezért azokról az 1.2.0-ra egyszer törléssel és mentésből visszaállítással lehet áttérni.
 
 ## Felépítés
 

@@ -1,8 +1,20 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+/**
+ * Release aláírás saját kulccsal: signing/signing.properties + signing/release.jks (gitignore-olva).
+ * Egy telepített app csak ugyanazzal a kulccsal aláírt APK-val frissíthető, ezért a kulcs nélkül
+ * a release build helyben hibát ad, és nem ír alá csendben a (gépenként változó) debug kulccsal.
+ * CI-ban (CI=true) kulcs nélkül a debug kulccsal ír alá: ott csak a build ellenőrzése a cél.
+ */
+val signingFile = rootProject.file("signing/signing.properties")
+val signingProps: Properties? = signingFile.takeIf { it.isFile }?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
+val isCi = System.getenv("CI") == "true"
 
 android {
     namespace = "hu.rmz.hometodo"
@@ -19,13 +31,23 @@ android {
         versionName = "1.2.0"
     }
 
+    signingConfigs {
+        if (signingProps != null) {
+            create("release") {
+                storeFile = signingFile.parentFile.resolve(signingProps.getProperty("storeFile", "release.jks"))
+                storePassword = signingProps.getProperty("storePassword")
+                keyAlias = signingProps.getProperty("keyAlias")
+                keyPassword = signingProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Debug kulccsal aláírva, hogy az APK közvetlenül telepíthető legyen.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -59,4 +81,18 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Kulcs nélkül helyben ne készüljön release APK, mert az nem frissítené a telepített appot.
+val missingReleaseKey = signingProps == null && !isCi
+val signingPath = signingFile.path
+tasks.matching { it.name == "packageRelease" }.configureEach {
+    doFirst {
+        if (missingReleaseKey) {
+            throw GradleException(
+                "Hiányzik az aláíró kulcs: $signingPath (és a release.jks). Állítsd vissza a mentésből; " +
+                    "új kulccsal aláírt APK nem frissíti a telepített alkalmazást. Lásd README → Aláírás.",
+            )
+        }
+    }
 }
