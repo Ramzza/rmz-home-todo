@@ -8,10 +8,12 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 
 - **Ma:** a mai teendők, a lejárt egyszeriek, az e heti „bármikor” teendők és a határidő nélküli célok. Egy érintéssel kipipálható, és az alkalmazás rögzíti, ki végezte el (utólag javítható).
 - **Prioritás:** 1-től 5-ig (1 = legfontosabb), színkóddal; a listák napon belül eszerint rendeznek.
-- **Feladatok:** gyakoriság szerint csoportosítva, az egyszeri teendők külön (az elvégzettek összecsukva), vagy kategória szerint. Bármely feladat lemásolható.
+- **Feladatok:** gyakoriság szerint csoportosítva, az egyszeri teendők külön (az elvégzettek összecsukva), vagy kategória szerint. Csoporton belül prioritás, ABC vagy határidő szerint rendezhető (határidőnél látszik a következő esedékesség). Bármely feladat lemásolható.
+- **Kategóriák:** 🧹 Házimunka, 🛒 Bevásárlás, 🎯 Cél, 🎓 Doktori, 🌙 Altatás alatt (a *Kategória szerint* nézetben egyben látszik, mit lehet egy altatás alatt elvégezni), 📌 Egyéb.
 - **Hét:** naptári hét vagy a következő 7 nap, napokra bontva és lapozhatóan.
 - **Terhelés:** személyenként az összes idő, a kész és a hátralévő idő percben. A kiosztatlan („Bárki”) teendőket egy gombbal kiegyenlítve lehet szétosztani.
 - **Alkalmankénti átosztás:** egy ismétlődő teendő egyetlen alkalma átadható a másiknak (pl. „ma te főzöl”), a többi alkalom nem változik.
+- **Kihagyás:** ha egy ismétlődő teendő egy alkalma nem releváns, az alkalom lapján kihagyható (és visszavonható). Áthúzva látszik, és nem számít a terhelésbe.
 - **Ismétlődés:** egyszeri, bármikor, naponta, N naponta, hetente kiválasztott napokon (N hetente), hetente egyszer bármikor, havonta.
 - **Bevásárlólista:** kötelező mennyiség és mértékegység (alapból db). A beírás után egy érintéssel a kívánt üzletbe kerül (Emag, Lidl, DM, Penny, Piac, Kávé, vagy saját); üzlet nélkül az „Általános” csoportba. Javaslatok a korábbi tételekből. A *Bevásárlás* kategóriájú feladatok mutatják a lista tételszámát, a lista pedig a következő bevásárlás napját és felelősét.
 - **Kimutatás:** hetente ki mennyit végzett el (darab, idő), heti összevetés és az elmúlt hetek egyenlege. Az automatikus elosztás ezt beszámítja, így hosszabb távon is kiegyenlítődik a terhelés.
@@ -33,7 +35,7 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 ## Verziók közötti kompatibilitás
 
 - Minden új mezőnek van alapértéke, ezért az új verzió beolvassa a régiek adatfájlját, mentését és szinkronüzenetét.
-- Az ismeretlen mezőket és értékeket az alkalmazás átugorja, így egy újabb verzió mentése is betölthető (a csak ott létező részek nélkül), és eltérő verziójú telefonok is szinkronizálnak. A régebbi verziójú telefonon végzett módosításoknál nincs ütközésfigyelés, ott a későbbi nyer.
+- Az ismeretlen mezőket és értékeket az alkalmazás átugorja, így egy újabb verzió mentése is betölthető (a csak ott létező részek nélkül), és eltérő verziójú telefonok is szinkronizálnak. A régebbi verziójú telefonon végzett módosításoknál nincs ütközésfigyelés, ott a későbbi nyer. Az 1.2.0 előtti verzió az új kategóriákat (Doktori, Altatás alatt) házimunkának látja, a kihagyott alkalmat pedig nyitottnak; ettől az újabb telefonon nem változnak.
 - Frissítés utáni első indításkor az alkalmazás másolatot készít a régi adatfájlról (`home.v<verzió>.bak.json`), az olvashatatlan adatfájlt pedig félreteszi (`home.broken-<idő>.json`), és nem írja felül.
 - Szabály a fejlesztéshez: új mező csak alapértékkel kerülhet be, meglévő mezőt nem szabad átnevezni vagy más jelentéssel használni, és a `Backup.VERSION` csak akkor nő, ha a régi olvasó már nem értené a mentést.
 

@@ -16,6 +16,7 @@ import hu.rmz.hometodo.model.Stats
 import hu.rmz.hometodo.model.Repeat
 import hu.rmz.hometodo.model.RepeatType
 import hu.rmz.hometodo.model.TaskDef
+import hu.rmz.hometodo.model.TaskSort
 import hu.rmz.hometodo.model.newId
 import hu.rmz.hometodo.sync.Household
 import java.time.DayOfWeek
@@ -93,6 +94,11 @@ class AppState(
     fun deleteTask(id: String) = store.edit { deleteTask(id) }
 
     fun setDoneBy(o: Occ, memberId: String?) = store.edit { setDoneBy(o.key, memberId) }
+
+    /** Egy ismétlődő alkalom kihagyása / visszavétele (R24). */
+    fun setSkipped(o: Occ, skipped: Boolean) = store.edit { setSkipped(o, skipped) }
+
+    fun setTaskSort(sort: TaskSort) = config.update { it.copy(taskSort = sort) }
 
     /**
      * A kiosztatlan alkalmak elosztása; ha be van kapcsolva, a múltbeli lezárt hetek

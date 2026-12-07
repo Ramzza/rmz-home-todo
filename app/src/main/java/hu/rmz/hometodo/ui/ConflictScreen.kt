@@ -171,7 +171,12 @@ private fun describe(r: Rec<*>, data: HomeData): Map<String, String> {
         )
         is Completion -> linkedMapOf(
             "Alkalom" to occLabel(r.id, data),
-            "Állapot" to if (r.done && !r.deleted) "Kész" else "Nincs kész",
+            "Állapot" to when {
+                r.deleted -> "Nincs kész"
+                r.done -> "Kész"
+                r.skipped -> "Kihagyva"
+                else -> "Nincs kész"
+            },
         )
         else -> linkedMapOf("Állapot" to state)
     }

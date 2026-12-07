@@ -6,7 +6,7 @@ Android alkalmazás egy háztartás (jellemzően két ember, két telefon) köz�
 
 | ID | Követelmény |
 |----|-------------|
-| R1 | Feladatok (házimunka, bevásárlás, cél, egyéb) létrehozása, szerkesztése, törlése: cím, kategória, felelős (vagy „Bárki”), becsült idő percben, megjegyzés. |
+| R1 | Feladatok (házimunka, bevásárlás, cél, doktori, altatás alatt, egyéb) létrehozása, szerkesztése, törlése: cím, kategória, felelős (vagy „Bárki”), becsült idő percben, megjegyzés. |
 | R2 | Ismétlődés: egyszeri (határidővel), bármikor (határidő nélkül), naponta, N naponta, hetente megadott napokon (N hetente), hetente egyszer bármikor, havonta adott napon (N havonta). |
 | R3 | „Ma” nézet: a mai, a lejárt egyszeri és az e heti „bármikor” teendők; személyenként szűrhető. |
 | R4 | „Hét” nézet: naptári hét vagy a következő 7 nap, napokra bontva, lapozható. |
@@ -29,3 +29,6 @@ Android alkalmazás egy háztartás (jellemzően két ember, két telefon) köz�
 | R21 | Bevásárlólistán a mennyiség kötelező, pozitív szám; mértékegység választható (alapból darab). |
 | R22 | Üzletek (alapból: Emag, Lidl, DM, Penny, Piac, Kávé), újak felvehetők, átnevezhetők, törölhetők. A tétel beírása után egyetlen érintéssel abba az üzletbe kerül; üzlet nélkül az „Általános” csoportba. A lista üzletenként csoportosít. |
 | R23 | Olvasható (JSON) biztonsági mentés és betöltés, új telefonon visszaállítás mentésből. Visszafelé kompatibilitás: minden verzió beolvassa a korábbiak adatát és mentését; újabb verzió mentéséből az ismeretlen részek kimaradnak; eltérő verziójú telefonok is szinkronizálnak. Frissítéskor az alkalmazás másolatot készít a régi adatfájlról, olvashatatlan adatfájlt pedig félretesz, nem ír felül. |
+| R24 | Ismétlődő feladat egy-egy alkalma kihagyható, ha nem releváns (és a kihagyás visszavonható); a feladat többi alkalma nem változik. A kihagyott alkalom áthúzva, „Kihagyva” jelöléssel látszik, és nem számít a terhelésbe, az elosztásba és a határidőbe. Egyszeri és határidő nélküli feladatnál nincs kihagyás. |
+| R25 | A feladatlista csoportokon belül választhatóan prioritás (alapból), ABC (magyar ábécé szerint) vagy határidő szerint rendez; a választás megmarad. Határidő: egyszerinél a nap, ismétlődőnél a következő nem kész és nem kihagyott alkalom, heti 1×-nél az esedékes hét vasárnapja; a határidő nélküliek a végén. Határidő szerinti rendezésnél minden feladatnál látszik a következő esedékesség. |
+| R26 | A kategória ikonja minden feladatnál látszik, a házimunkánál is (🧹). Kategóriák: 🧹 Házimunka, 🛒 Bevásárlás, 🎯 Cél, 🎓 Doktori, 🌙 Altatás alatt (amit egy-egy altatás alatt el lehet végezni), 📌 Egyéb. |

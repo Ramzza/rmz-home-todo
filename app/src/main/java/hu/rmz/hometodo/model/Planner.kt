@@ -5,6 +5,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.text.Collator
+import java.util.Locale
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 
@@ -23,8 +25,13 @@ data class Occ(
     val doneAt: Long,
     val reassigned: Boolean,
     val overdue: Boolean = false,
+    /** Ez az alkalom kimarad (R24); nem számít a terhelésbe. */
+    val skipped: Boolean = false,
 ) {
     val minutes: Int get() = task.minutes
+
+    /** Kész vagy kihagyva: nincs vele több teendő. */
+    val closed: Boolean get() = done || skipped
 }
 
 /** Egy személy (vagy memberId == null esetén „Bárki”) terhelése (R5). */
@@ -102,6 +109,7 @@ object Planner {
             doneAt = c?.takeIf { it.done }?.at ?: 0,
             reassigned = a != null,
             overdue = overdue,
+            skipped = c != null && !c.done && c.skipped && task.repeat.type.recurring,
         )
     }
 
@@ -151,14 +159,14 @@ object Planner {
     }
 
     fun sortOccs(list: List<Occ>, data: HomeData): List<Occ> = list.sortedWith(
-        compareBy<Occ>({ it.done }, { it.date }, { it.task.prio }, { data.member(it.assigneeId)?.name?.lowercase() ?: "￿" }, { it.task.title.lowercase() }),
+        compareBy<Occ>({ it.closed }, { it.date }, { it.task.prio }, { data.member(it.assigneeId)?.name?.lowercase() ?: "￿" }, { it.task.title.lowercase() }),
     )
 
-    /** Személyenkénti összesítés; az utolsó elem a „Bárki” vödör (R5). */
+    /** Személyenkénti összesítés; az utolsó elem a „Bárki” vödör (R5). A kihagyott alkalmak nem számítanak (R24). */
     fun summarize(occs: List<Occ>, members: List<Member>): List<Load> {
         val ids: List<String?> = members.map { it.id } + listOf(null)
         return ids.map { id ->
-            val mine = occs.filter { it.assigneeId == id }
+            val mine = occs.filter { it.assigneeId == id && !it.skipped }
             Load(
                 memberId = id,
                 total = mine.sumOf { it.minutes },
@@ -177,9 +185,9 @@ object Planner {
     fun autoDistribute(occs: List<Occ>, members: List<Member>, today: LocalDate, carry: Map<String, Int> = emptyMap()): List<Pair<Occ, String>> {
         if (members.isEmpty()) return emptyList()
         val load = LinkedHashMap<String, Int>()
-        members.forEach { m -> load[m.id] = occs.filter { it.assigneeId == m.id }.sumOf { it.minutes } + (carry[m.id] ?: 0) }
+        members.forEach { m -> load[m.id] = occs.filter { it.assigneeId == m.id && !it.skipped }.sumOf { it.minutes } + (carry[m.id] ?: 0) }
         val todo = occs
-            .filter { it.assigneeId == null && !it.done }
+            .filter { it.assigneeId == null && !it.closed }
             .filter { it.kind != OccKind.DATED || it.date == null || it.date >= today }
             .sortedWith(compareByDescending<Occ> { it.minutes }.thenBy { it.task.prio }.thenBy { it.date }.thenBy { it.task.title })
         return todo.map { o ->
@@ -192,8 +200,71 @@ object Planner {
     /** A következő bevásárlás alkalom a megadott naptól 14 napon belül (R9). */
     fun nextShopping(data: HomeData, from: LocalDate): Occ? =
         range(data, from, from.plusDays(13))
-            .filter { it.task.category == Category.SHOPPING && !it.done }
+            .filter { it.task.category == Category.SHOPPING && !it.closed }
             .minWithOrNull(compareBy<Occ> { if (it.kind == OccKind.WEEK) maxOf(it.date!!, from) else it.date }.thenBy { it.task.title })
+
+
+    /**
+     * A feladat határideje a [today] naptól nézve (R25): egyszerinél a megadott nap (lejártnál a múltbeli is),
+     * ismétlődőnél a következő nem kész és nem kihagyott alkalom napja, heti 1×-nél annak a hétnek a vasárnapja.
+     * Határidő nélküli (bármikor) feladatnál, vagy ha [horizonDays] napon belül nincs alkalom, null.
+     */
+    fun nextDue(data: HomeData, task: TaskDef, today: LocalDate, horizonDays: Long = 800): LocalDate? {
+        val r = task.repeat
+        return when (r.type) {
+            RepeatType.ANYTIME -> null
+            RepeatType.ONCE -> startDate(r)
+            RepeatType.WEEKLY_ANY -> {
+                var w = today.monday()
+                val end = today.plusDays(horizonDays)
+                while (w <= end) {
+                    if (dueInWeek(r, w) && !occ(data, task, OccKind.WEEK, w).closed) return w.plusDays(6)
+                    w = w.plusWeeks(1)
+                }
+                null
+            }
+            else -> {
+                var d = maxOf(today, startDate(r))
+                val end = today.plusDays(horizonDays)
+                while (d <= end) {
+                    if (occursOn(r, d) && !occ(data, task, OccKind.DATED, d).closed) return d
+                    d = d.plusDays(1)
+                }
+                null
+            }
+        }
+    }
+}
+
+/** A feladatlista rendezése (R25). */
+enum class TaskSort(val label: String) {
+    PRIORITY("Prioritás"),
+    ALPHA("ABC"),
+    DUE("Határidő"),
+}
+
+/** Magyar ábécé szerinti összehasonlítás (á az a után, cs a c után stb.), kis- és nagybetűtől függetlenül. */
+private val huCollator: Collator = Collator.getInstance(Locale.forLanguageTag("hu-HU")).apply { strength = Collator.SECONDARY }
+val byTitleHu: Comparator<String> = Comparator { a, b -> huCollator.compare(a.trim(), b.trim()) }
+
+/**
+ * Feladatok rendezése a választott szempont szerint.
+ * - Prioritás: prioritás, majd cím ([onceByDate] esetén elöl a nap, mint az egyszeri teendők listájában eddig).
+ * - ABC: cím szerint, magyar ábécé szerint.
+ * - Határidő: a legközelebbi határidő elöl, a határidő nélküliek a végén ([Planner.nextDue]).
+ */
+fun sortTasks(tasks: List<TaskDef>, sort: TaskSort, data: HomeData, today: LocalDate, onceByDate: Boolean = false): List<TaskDef> {
+    val title = compareBy(byTitleHu) { t: TaskDef -> t.title }
+    return when (sort) {
+        TaskSort.PRIORITY ->
+            if (onceByDate) tasks.sortedWith(compareBy<TaskDef>({ Planner.startDate(it.repeat) }, { it.prio }).then(title))
+            else tasks.sortedWith(compareBy<TaskDef> { it.prio }.then(title))
+        TaskSort.ALPHA -> tasks.sortedWith(title.thenBy { it.prio })
+        TaskSort.DUE -> {
+            val due = tasks.associate { it.id to Planner.nextDue(data, it, today) }
+            tasks.sortedWith(compareBy<TaskDef, LocalDate?>(nullsLast()) { due[it.id] }.thenBy { it.prio }.then(title))
+        }
+    }
 }
 
 /** A feladatlista gyakoriság szerinti csoportjai (R17); az egyszeriek külön. */
@@ -220,13 +291,18 @@ enum class FreqGroup(val label: String) {
     }
 }
 
-/** A feladatok gyakoriság szerint csoportosítva, csoporton belül prioritás és cím szerint. */
-fun groupByFrequency(tasks: List<TaskDef>): Map<FreqGroup, List<TaskDef>> =
+/**
+ * A feladatok gyakoriság szerint csoportosítva; csoporton belül a választott rendezéssel (R17, R25).
+ * Alapból prioritás és cím szerint, az egyszeriek nap szerint.
+ */
+fun groupByFrequency(
+    tasks: List<TaskDef>,
+    sort: TaskSort = TaskSort.PRIORITY,
+    data: HomeData = HomeData(),
+    today: LocalDate = LocalDate.now(),
+): Map<FreqGroup, List<TaskDef>> =
     FreqGroup.entries.associateWith { g ->
-        tasks.filter { FreqGroup.of(it.repeat) == g }.sortedWith(
-            if (g == FreqGroup.ONCE) compareBy<TaskDef>({ Planner.startDate(it.repeat) }, { it.prio }, { it.title.lowercase() })
-            else compareBy<TaskDef>({ it.prio }, { it.title.lowercase() }),
-        )
+        sortTasks(tasks.filter { FreqGroup.of(it.repeat) == g }, sort, data, today, onceByDate = g == FreqGroup.ONCE)
     }.filterValues { it.isNotEmpty() }
 
 /** Egy elvégzett alkalom a történetben (R20). */

@@ -14,13 +14,17 @@ import androidx.compose.ui.test.performTextInput
 import hu.rmz.hometodo.AppContainer
 import hu.rmz.hometodo.AppRoot
 import hu.rmz.hometodo.data.PlainKeyProtector
+import hu.rmz.hometodo.model.Category
 import hu.rmz.hometodo.model.Planner
+import hu.rmz.hometodo.model.TaskSort
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import hu.rmz.hometodo.model.RepeatType
 import hu.rmz.hometodo.model.Stamp
 import hu.rmz.hometodo.model.TaskDef
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.performScrollToNode
 import hu.rmz.hometodo.model.conflicts
 import hu.rmz.hometodo.sync.NoopSync
@@ -51,7 +55,9 @@ class AppFlowTest {
     fun setUp() {
         val ctx = RuntimeEnvironment.getApplication()
         ctx.filesDir.listFiles()?.forEach { it.deleteRecursively() }
-        val c = AppContainer(ctx, PlainKeyProtector, syncFactory = { NoopSync().also { sync = it } })
+        // Az óra a rögzített „ma” napján jár, így a kimutatás hete sem függ a valódi dátumtól.
+        var t = today.atTime(9, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val c = AppContainer(ctx, PlainKeyProtector, syncFactory = { NoopSync().also { sync = it } }, now = { t++ })
         app = AppState(c, clockToday = { today })
         rule.setContent { HomeTheme { AppRoot(app) } }
     }
@@ -60,6 +66,14 @@ class AppFlowTest {
         val n = rule.onNode(hasText(text) and hasClickAction())
         runCatching { n.performScrollTo() }
         n.performClick()
+        rule.waitForIdle()
+    }
+
+    /** A feladatlista lusta sorához előbb odagörget. */
+    private fun tapTask(title: String) {
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("task:$title"))
+        // szemantikus kattintás: a görgetés után a sor a + gomb alá kerülhet
+        rule.onNodeWithTag("task:$title").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
     }
 
@@ -170,7 +184,7 @@ class AppFlowTest {
     fun copyTaskAndSetPriority() {
         createHousehold()
         tapTag("tab:TASKS")
-        tapTag("task:Porszívózás")
+        tapTask("Porszívózás")
         tapTag("copy")
         rule.onNodeWithText("Új feladat (másolat)").assertIsDisplayed()
         tapTag("prio:1")
@@ -191,9 +205,9 @@ class AppFlowTest {
         rule.onNodeWithTag("group:DAILY").assertIsDisplayed()
         rule.onNodeWithTag("group:WEEKLY_ANY").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("group:ONCE").performScrollTo().assertIsDisplayed()
-        rule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("task:Csapcsere"))
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("task:Csapcsere"))
         rule.onNodeWithTag("task:Csapcsere").assertIsDisplayed()
-        rule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("byCategory"))
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("byCategory"))
         tapTag("byCategory")
         rule.onNodeWithText("🧹 Házimunka").assertIsDisplayed()
     }
@@ -249,6 +263,60 @@ class AppFlowTest {
         tapTag("distribute")
         val occs = Planner.range(app.store.data.value, today.minusDays(1), today.plusDays(5))
         assertTrue(occs.filter { it.date == null || it.date!! >= today }.none { it.assigneeId == null && !it.done })
+    }
+
+    @Test
+    fun newCategoriesInEditorAndBroomOnChores() {
+        createHousehold()
+        tapTag("tab:TASKS")
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("task:Porszívózás"))
+        rule.onNodeWithTag("task:Porszívózás").assert(hasText("🧹", substring = true))
+        tapTag("fab")
+        rule.onNodeWithTag("title").performTextInput("Szakirodalom olvasása")
+        tapTag("cat:DOCTORAL")
+        tapTag("save")
+        assertEquals(Category.DOCTORAL, app.store.data.value.liveTasks.single { it.title == "Szakirodalom olvasása" }.category)
+        tapTag("fab")
+        rule.onNodeWithTag("title").performTextInput("Hangoskönyv")
+        tapTag("cat:BEDTIME")
+        tapTag("repeat:ANYTIME")
+        tapTag("save")
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("byCategory"))
+        tapTag("byCategory")
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("catGroup:BEDTIME"))
+        rule.onNodeWithText("🌙 Altatás alatt").assertIsDisplayed()
+    }
+
+    @Test
+    fun taskListSortIsSelectableAndRemembered() {
+        createHousehold()
+        tapTag("tab:TASKS")
+        tapTag("sort:ALPHA")
+        assertEquals(TaskSort.ALPHA, app.config.value.value.taskSort)
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("task:Porszívózás"))
+        rule.onNodeWithTag("task:Porszívózás").assert(!hasText("Következő", substring = true))
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("sort:DUE"))
+        tapTag("sort:DUE")
+        assertEquals(TaskSort.DUE, app.config.value.value.taskSort)
+        // heti 1×, kedden kezdve: e hét vasárnapjáig esedékes
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("task:Porszívózás"))
+        rule.onNodeWithTag("task:Porszívózás").assert(hasText("Következő: Vasárnap, dec. 6.", substring = true))
+    }
+
+    @Test
+    fun skipOneOccurrenceFromTheSheet() {
+        createHousehold()
+        val title = "Mosogatás / mosogatógép"
+        tapTag("occ:$title")
+        tapTag("sheetSkip")
+        val occ = Planner.today(app.store.data.value, today, 0).today.first { it.task.title == title }
+        assertTrue(occ.skipped)
+        rule.onNodeWithTag("occ:$title").assert(hasText("Kihagyva", substring = true))
+        // holnap nincs kihagyva
+        assertTrue(Planner.dated(app.store.data.value, today.plusDays(1), today.plusDays(1)).none { it.skipped })
+        tapTag("occ:$title")
+        tapTag("sheetSkip")
+        assertTrue(Planner.today(app.store.data.value, today, 0).today.none { it.skipped })
     }
 
     @Test

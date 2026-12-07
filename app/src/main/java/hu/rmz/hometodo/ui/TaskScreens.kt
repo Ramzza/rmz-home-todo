@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,41 +61,61 @@ import hu.rmz.hometodo.model.Planner
 import hu.rmz.hometodo.model.Repeat
 import hu.rmz.hometodo.model.RepeatType
 import hu.rmz.hometodo.model.TaskDef
+import hu.rmz.hometodo.model.TaskSort
+import hu.rmz.hometodo.model.sortTasks
 import hu.rmz.hometodo.model.newId
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-/** Az összes feladat gyakoriság (alapból) vagy kategória szerint; az egyszeriek külön (R1, R17). */
+/**
+ * Az összes feladat gyakoriság (alapból) vagy kategória szerint; az egyszeriek külön (R1, R17).
+ * Csoporton belül prioritás, ABC vagy határidő szerint rendezhető (R25); a választás megmarad.
+ */
 @Composable
 fun TasksScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
     val tasks = data.liveTasks
+    val today = app.today
+    val sort = app.config.value.collectAsState().value.taskSort
     var byCategory by rememberSaveable { mutableStateOf(false) }
     var showDoneOnce by rememberSaveable { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
+    val due: (TaskDef) -> LocalDate? = { t -> if (sort == TaskSort.DUE) Planner.nextDue(data, t, today) else null }
+    LazyColumn(Modifier.fillMaxSize().testTag("taskList"), contentPadding = contentPadding) {
         item(key = "mode") {
-            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = !byCategory, onClick = { byCategory = false }, label = { Text("Gyakoriság szerint") }, modifier = Modifier.testTag("byFreq"))
-                FilterChip(selected = byCategory, onClick = { byCategory = true }, label = { Text("Kategória szerint") }, modifier = Modifier.testTag("byCategory"))
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = !byCategory, onClick = { byCategory = false }, label = { Text("Gyakoriság szerint") }, modifier = Modifier.testTag("byFreq"))
+                    FilterChip(selected = byCategory, onClick = { byCategory = true }, label = { Text("Kategória szerint") }, modifier = Modifier.testTag("byCategory"))
+                }
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Rendezés:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TaskSort.entries.forEach { s ->
+                        FilterChip(selected = sort == s, onClick = { app.setTaskSort(s) }, label = { Text(s.label) }, modifier = Modifier.testTag("sort:${s.name}"))
+                    }
+                }
             }
         }
         if (tasks.isEmpty()) item { EmptyHint("Még nincs feladat. Vegyél fel egyet a + gombbal.") }
         if (byCategory) {
             for (cat in Category.entries) {
-                val list = tasks.filter { it.category == cat }.sortedWith(compareBy({ it.prio }, { it.title.lowercase() }))
+                val list = sortTasks(tasks.filter { it.category == cat }, sort, data, today)
                 if (list.isEmpty()) continue
-                item(key = "h:$cat") { SectionTitle("${cat.emoji} ${cat.label}", "${list.size} db") }
-                items(list, key = { it.id }) { TaskRow(app, data, it) }
+                item(key = "h:$cat") { SectionTitle("${cat.emoji} ${cat.label}", "${list.size} db", Modifier.testTag("catGroup:${cat.name}")) }
+                items(list, key = { it.id }) { TaskRow(app, data, it, due = due(it)) }
             }
         } else {
-            for ((g, list) in groupByFrequency(tasks)) {
+            for ((g, list) in groupByFrequency(tasks, sort, data, today)) {
                 if (g == FreqGroup.ONCE) {
                     val (done, open) = list.partition { Planner.occ(data, it, OccKind.DATED, Planner.startDate(it.repeat)).done }
                     item(key = "h:once") {
                         SectionTitle("📅 ${g.label}", "${open.size} nyitott", Modifier.testTag("group:${g.name}"))
                     }
                     if (open.isEmpty()) item(key = "e:once") { EmptyHint("Nincs nyitott egyszeri teendő.") }
-                    items(open, key = { it.id }) { TaskRow(app, data, it, showOnceDate = true) }
+                    items(open, key = { it.id }) { TaskRow(app, data, it, showOnceDate = true, due = due(it)) }
                     if (done.isNotEmpty()) {
                         item(key = "h:once-done") {
                             TextButton(onClick = { showDoneOnce = !showDoneOnce }, modifier = Modifier.padding(horizontal = 8.dp).testTag("onceDone")) {
@@ -105,7 +126,7 @@ fun TasksScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
                     }
                 } else {
                     item(key = "h:${g.name}") { SectionTitle("↻ ${g.label}", "${list.size} db", Modifier.testTag("group:${g.name}")) }
-                    items(list, key = { it.id }) { TaskRow(app, data, it) }
+                    items(list, key = { it.id }) { TaskRow(app, data, it, due = due(it)) }
                 }
             }
         }
@@ -114,7 +135,7 @@ fun TasksScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
 }
 
 @Composable
-private fun TaskRow(app: AppState, data: HomeData, t: TaskDef, showOnceDate: Boolean = false, dim: Boolean = false) {
+private fun TaskRow(app: AppState, data: HomeData, t: TaskDef, showOnceDate: Boolean = false, dim: Boolean = false, due: LocalDate? = null) {
     Row(
         Modifier.fillMaxWidth().clickable { app.open(Overlay.EditTask(t.id)) }.alpha(if (dim) 0.6f else 1f)
             .padding(horizontal = 16.dp, vertical = 10.dp).testTag("task:${t.title}"),
@@ -125,10 +146,19 @@ private fun TaskRow(app: AppState, data: HomeData, t: TaskDef, showOnceDate: Boo
             Text(t.title, style = MaterialTheme.typography.bodyLarge)
             val repeat = if (t.repeat.type == RepeatType.ONCE && showOnceDate) Hu.dayName(Planner.startDate(t.repeat)) + ", " + Hu.short(Planner.startDate(t.repeat)) else Hu.repeat(t.repeat)
             Text(
-                listOfNotNull(t.category.emoji.takeIf { t.category != Category.CHORE }, repeat, Hu.minutes(t.minutes)).joinToString(" · "),
+                listOfNotNull(t.category.emoji, repeat, Hu.minutes(t.minutes)).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // Határidő szerinti rendezésnél látszik, mikor esedékes legközelebb (R25).
+            if (due != null && !(t.repeat.type == RepeatType.ONCE && showOnceDate)) {
+                Text(
+                    "Következő: ${dayHeader(due, app.today)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (due < app.today) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("due:${t.title}"),
+                )
+            }
         }
         MemberBadge(data.member(t.assigneeId))
     }
@@ -205,7 +235,7 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
             )
             Label("Kategória")
             ChipRow {
-                Category.entries.forEach { c -> FilterChip(selected = category == c, onClick = { category = c }, label = { Text("${c.emoji} ${c.label}") }) }
+                Category.entries.forEach { c -> FilterChip(selected = category == c, onClick = { category = c }, label = { Text("${c.emoji} ${c.label}") }, modifier = Modifier.testTag("cat:${c.name}")) }
             }
             if (src != null && existing == null) Hint("Másolat: módosítsd, amit kell (pl. a napot vagy a felelőst), majd mentsd. Az eredeti feladat nem változik.")
             Label("Prioritás (1 = legfontosabb, 5 = ráér)")
