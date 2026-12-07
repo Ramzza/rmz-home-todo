@@ -3,6 +3,8 @@ package hu.rmz.hometodo.ui
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,6 +17,8 @@ import hu.rmz.hometodo.AppContainer
 import hu.rmz.hometodo.AppRoot
 import hu.rmz.hometodo.data.PlainKeyProtector
 import hu.rmz.hometodo.model.Category
+import hu.rmz.hometodo.model.CustomRepeat
+import hu.rmz.hometodo.model.RepeatUnit
 import hu.rmz.hometodo.model.Planner
 import hu.rmz.hometodo.model.TaskSort
 import androidx.compose.ui.test.assert
@@ -127,6 +131,42 @@ class AppFlowTest {
         val t = app.store.data.value.liveTasks.single { it.title == "Ablakpucolás" }
         assertEquals(RepeatType.WEEKLY_ANY, t.repeat.type)
         assertEquals(app.me, t.assigneeId)
+    }
+
+    /** R27: egyéni ismétlődés a szerkesztőben, pl. vízszűrő csere évente, valami 3 havonta. */
+    @Test
+    fun customRepeatYearlyAndEveryThreeMonths() {
+        createHousehold()
+        tapTag("tab:TASKS")
+        tapTag("fab")
+        rule.onNodeWithTag("title").performTextInput("Vízszűrő csere")
+        tapTag("repeat:CUSTOM")
+        tapTag("unit:YEAR")
+        rule.onNodeWithTag("customPreview").assert(hasText("Évente, dec. 1.", substring = true))
+        tapTag("save")
+        val filter = app.store.data.value.liveTasks.single { it.title == "Vízszűrő csere" }
+        assertEquals(CustomRepeat.of(1, RepeatUnit.YEAR, today), filter.repeat)
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("group:YEARLY"))
+        rule.onNodeWithTag("group:YEARLY").assertIsDisplayed()
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("task:Vízszűrő csere"))
+        rule.onNodeWithTag("task:Vízszűrő csere").assert(hasText("Évente, dec. 1.", substring = true))
+
+        // újra megnyitva az egyéni, évenkénti beállítás látszik
+        tapTask("Vízszűrő csere")
+        rule.onNodeWithTag("repeat:CUSTOM").assertIsSelected()
+        rule.onNodeWithTag("unit:YEAR").assertIsSelected()
+        rule.onNodeWithTag("interval").assert(hasText("1"))
+        tapTag("save")
+        assertEquals(filter.repeat, app.store.data.value.tasks[filter.id]!!.repeat)
+
+        tapTag("fab")
+        rule.onNodeWithTag("title").performTextInput("Légkondi szűrő")
+        tapTag("repeat:CUSTOM")
+        tapTag("unit:MONTH")
+        rule.onNodeWithTag("interval").performTextReplacement("3")
+        rule.onNodeWithTag("customPreview").assert(hasText("3 havonta, 1. napon", substring = true))
+        tapTag("save")
+        assertEquals(CustomRepeat.of(3, RepeatUnit.MONTH, today), app.store.data.value.liveTasks.single { it.title == "Légkondi szűrő" }.repeat)
     }
 
     @Test

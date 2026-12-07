@@ -204,12 +204,24 @@ object Planner {
             .minWithOrNull(compareBy<Occ> { if (it.kind == OccKind.WEEK) maxOf(it.date!!, from) else it.date }.thenBy { it.task.title })
 
 
+    /** Ennyi napra előre kell keresni, hogy a következő alkalom akkor is meglegyen, ha a mostani már kész (ritka, pl. 3 évente ismétlődő feladatnál is, R27). */
+    fun horizon(r: Repeat): Long {
+        val n = r.interval.coerceAtLeast(1).toLong()
+        val span = when (r.type) {
+            RepeatType.EVERY_N_DAYS -> n
+            RepeatType.WEEKLY, RepeatType.WEEKLY_ANY -> 7 * n
+            RepeatType.MONTHLY -> 31 * n
+            else -> 0
+        }
+        return maxOf(800L, 2 * span + 31)
+    }
+
     /**
      * A feladat határideje a [today] naptól nézve (R25): egyszerinél a megadott nap (lejártnál a múltbeli is),
      * ismétlődőnél a következő nem kész és nem kihagyott alkalom napja, heti 1×-nél annak a hétnek a vasárnapja.
      * Határidő nélküli (bármikor) feladatnál, vagy ha [horizonDays] napon belül nincs alkalom, null.
      */
-    fun nextDue(data: HomeData, task: TaskDef, today: LocalDate, horizonDays: Long = 800): LocalDate? {
+    fun nextDue(data: HomeData, task: TaskDef, today: LocalDate, horizonDays: Long = horizon(task.repeat)): LocalDate? {
         val r = task.repeat
         return when (r.type) {
             RepeatType.ANYTIME -> null
@@ -274,6 +286,7 @@ enum class FreqGroup(val label: String) {
     WEEKLY("Hetente, adott napokon"),
     WEEKLY_ANY("Hetente egyszer, bármikor"),
     MONTHLY("Havonta"),
+    YEARLY("Évente vagy ritkábban"),
     ANYTIME("Bármikor / célok"),
     ONCE("Egyszeri teendők"),
     ;
@@ -284,7 +297,7 @@ enum class FreqGroup(val label: String) {
             RepeatType.EVERY_N_DAYS -> if (r.interval <= 1) DAILY else EVERY_N_DAYS
             RepeatType.WEEKLY -> WEEKLY
             RepeatType.WEEKLY_ANY -> WEEKLY_ANY
-            RepeatType.MONTHLY -> MONTHLY
+            RepeatType.MONTHLY -> if (CustomRepeat.yearsOf(r) != null) YEARLY else MONTHLY
             RepeatType.ANYTIME -> ANYTIME
             RepeatType.ONCE -> ONCE
         }

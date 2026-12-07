@@ -43,7 +43,14 @@ object Hu {
                 (if (n == 1) "Hetente: " else "$n hetente: ") + days
             }
             RepeatType.WEEKLY_ANY -> if (n == 1) "Hetente egyszer" else "$n hetente egyszer"
-            RepeatType.MONTHLY -> (if (n == 1) "Havonta" else "$n havonta") + ", ${r.dayOfMonth}. napon"
+            RepeatType.MONTHLY -> {
+                val years = CustomRepeat.yearsOf(r)
+                if (years == null) (if (n == 1) "Havonta" else "$n havonta") + ", ${r.dayOfMonth}. napon"
+                else {
+                    val month = Planner.startDate(r).month
+                    (if (years == 1) "Évente" else "$years évente") + ", ${monthShort[month.value - 1]} ${r.dayOfMonth.coerceIn(1, month.maxLength())}."
+                }
+            }
         }
     }
 

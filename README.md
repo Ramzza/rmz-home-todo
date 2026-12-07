@@ -14,7 +14,7 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 - **Terhelés:** személyenként az összes idő, a kész és a hátralévő idő percben. A kiosztatlan („Bárki”) teendőket egy gombbal kiegyenlítve lehet szétosztani.
 - **Alkalmankénti átosztás:** egy ismétlődő teendő egyetlen alkalma átadható a másiknak (pl. „ma te főzöl”), a többi alkalom nem változik.
 - **Kihagyás:** ha egy ismétlődő teendő egy alkalma nem releváns, az alkalom lapján kihagyható (és visszavonható). Áthúzva látszik, és nem számít a terhelésbe.
-- **Ismétlődés:** egyszeri, bármikor, naponta, N naponta, hetente kiválasztott napokon (N hetente), hetente egyszer bármikor, havonta.
+- **Ismétlődés:** egyszeri, bármikor, naponta, N naponta, hetente kiválasztott napokon (N hetente), hetente egyszer bármikor, havonta, és egyéni: minden N nap / hét / hónap / év (pl. vízszűrő csere évente, valami 3 havonta).
 - **Bevásárlólista:** kötelező mennyiség és mértékegység (alapból db). A beírás után egy érintéssel a kívánt üzletbe kerül (Emag, Lidl, DM, Penny, Piac, Kávé, vagy saját); üzlet nélkül az „Általános” csoportba. Javaslatok a korábbi tételekből. A *Bevásárlás* kategóriájú feladatok mutatják a lista tételszámát, a lista pedig a következő bevásárlás napját és felelősét.
 - **Kimutatás:** hetente ki mennyit végzett el (darab, idő), heti összevetés és az elmúlt hetek egyenlege. Az automatikus elosztás ezt beszámítja, így hosszabb távon is kiegyenlítődik a terhelés.
 - **Biztonsági mentés:** olvasható JSON fájlba, ami újabb verzióba vagy újratelepítés után betölthető.
@@ -35,7 +35,7 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 ## Verziók közötti kompatibilitás
 
 - Minden új mezőnek van alapértéke, ezért az új verzió beolvassa a régiek adatfájlját, mentését és szinkronüzenetét.
-- Az ismeretlen mezőket és értékeket az alkalmazás átugorja, így egy újabb verzió mentése is betölthető (a csak ott létező részek nélkül), és eltérő verziójú telefonok is szinkronizálnak. A régebbi verziójú telefonon végzett módosításoknál nincs ütközésfigyelés, ott a későbbi nyer. Az 1.2.0 előtti verzió az új kategóriákat (Doktori, Altatás alatt) házimunkának látja, a kihagyott alkalmat pedig nyitottnak; ettől az újabb telefonon nem változnak.
+- Az ismeretlen mezőket és értékeket az alkalmazás átugorja, így egy újabb verzió mentése is betölthető (a csak ott létező részek nélkül), és eltérő verziójú telefonok is szinkronizálnak. A régebbi verziójú telefonon végzett módosításoknál nincs ütközésfigyelés, ott a későbbi nyer. Az 1.2.0 előtti verzió az új kategóriákat (Doktori, Altatás alatt) házimunkának látja, a kihagyott alkalmat pedig nyitottnak; ettől az újabb telefonon nem változnak. Az évenkénti (egyéni) ismétlődést az 1.3.0 előtti verzió „12 havonta” szabályként látja, ugyanazokon a napokon.
 - Frissítés utáni első indításkor az alkalmazás másolatot készít a régi adatfájlról (`home.v<verzió>.bak.json`), az olvashatatlan adatfájlt pedig félreteszi (`home.broken-<idő>.json`), és nem írja felül.
 - Szabály a fejlesztéshez: új mező csak alapértékkel kerülhet be, meglévő mezőt nem szabad átnevezni vagy más jelentéssel használni, és a `Backup.VERSION` csak akkor nő, ha a régi olvasó már nem értené a mentést.
 

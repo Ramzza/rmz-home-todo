@@ -189,6 +189,7 @@ class PriorityAndGroupingTest {
             TaskDef("w", "szemét", repeat = Repeat(RepeatType.WEEKLY, s, days = listOf(1))),
             TaskDef("wa", "porszívó", repeat = Repeat(RepeatType.WEEKLY_ANY, s)),
             TaskDef("m", "számlák", repeat = Repeat(RepeatType.MONTHLY, s)),
+            TaskDef("y", "vízszűrő", repeat = Repeat(RepeatType.MONTHLY, s, interval = 12)),
             TaskDef("any", "cél", repeat = Repeat(RepeatType.ANYTIME, s)),
             once("o2", "2026-12-09"), once("o1", "2026-12-02", prio = 1),
         )

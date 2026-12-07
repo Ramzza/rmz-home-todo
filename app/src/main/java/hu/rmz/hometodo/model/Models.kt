@@ -1,6 +1,7 @@
 package hu.rmz.hometodo.model
 
 import kotlinx.serialization.Serializable
+import java.time.LocalDate
 
 /** Hibrid logikai időbélyeg: (idő, eszköz). A nagyobb nyer (R13). */
 @Serializable
@@ -71,7 +72,7 @@ enum class RepeatType(val label: String) {
 /**
  * Ismétlődési szabály (R2).
  * @param start ISO dátum. Egyszerinél a határidő, ismétlődőnél az első lehetséges nap.
- * @param interval N naponta / N hetente / N havonta.
+ * @param interval N naponta / N hetente / N havonta (az évenkénti 12 többszöröse, lásd [CustomRepeat]).
  * @param days ISO hétnapok (1 = hétfő … 7 = vasárnap) a WEEKLY típushoz.
  */
 @Serializable
@@ -256,3 +257,34 @@ data class HomeData(
 fun occKey(taskId: String, dateKey: String) = "$taskId@$dateKey"
 
 const val ANY_KEY = "any"
+
+/** Az egyéni ismétlődés egysége (R27); a címke a „3 havonta”-féle alakhoz kell. */
+enum class RepeatUnit(val label: String) {
+    DAY("naponta"),
+    WEEK("hetente"),
+    MONTH("havonta"),
+    YEAR("évente"),
+}
+
+/**
+ * Egyéni ismétlődés (R27): minden N nap / hét / hónap / év, a kezdőnaptól számítva (az az első alkalom).
+ * Nincs hozzá új típus: a meglévőkre képez (az év 12 hónap), így a régebbi verziók is ugyanazokat a napokat látják (R23).
+ */
+object CustomRepeat {
+    const val MAX_INTERVAL = 365
+    const val MAX_YEARS = 30
+
+    fun of(n: Int, unit: RepeatUnit, start: LocalDate): Repeat {
+        val s = start.toString()
+        return when (unit) {
+            RepeatUnit.DAY -> Repeat(RepeatType.EVERY_N_DAYS, s, interval = n.coerceIn(1, MAX_INTERVAL))
+            RepeatUnit.WEEK -> Repeat(RepeatType.WEEKLY, s, interval = n.coerceIn(1, MAX_INTERVAL), days = listOf(start.dayOfWeek.value))
+            RepeatUnit.MONTH -> Repeat(RepeatType.MONTHLY, s, interval = n.coerceIn(1, MAX_INTERVAL), dayOfMonth = start.dayOfMonth)
+            RepeatUnit.YEAR -> Repeat(RepeatType.MONTHLY, s, interval = 12 * n.coerceIn(1, MAX_YEARS), dayOfMonth = start.dayOfMonth)
+        }
+    }
+
+    /** Hány évente ismétlődik; null, ha nem évenkénti (havonta, 12 többszörösével). */
+    fun yearsOf(r: Repeat): Int? =
+        if (r.type == RepeatType.MONTHLY && r.interval >= 12 && r.interval % 12 == 0) r.interval / 12 else null
+}
