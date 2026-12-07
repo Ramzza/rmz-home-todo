@@ -7,3 +7,6 @@ local.properties
 .kotlin/
 dist/
 app/release/
+signing/
+*.jks
+*.keystore

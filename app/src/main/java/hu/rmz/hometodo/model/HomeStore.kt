@@ -132,6 +132,20 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
 
     fun toggle(occ: Occ, byId: String?) = setDone(occ, !occ.done, byId)
 
+    /**
+     * Egy ismétlődő feladat egyetlen alkalmának kihagyása vagy a kihagyás visszavonása (R24).
+     * A feladat többi alkalma nem változik. Egyszeri és határidő nélküli feladatnál nem hat.
+     */
+    fun setSkipped(occ: Occ, skipped: Boolean) {
+        val t = occ.task
+        if (!t.repeat.type.recurring) return
+        val existing = data.completions[occ.key]
+        put(
+            Completion(occ.key, t.id, done = false, skipped = skipped, title = t.title, minutes = t.minutes, category = t.category)
+                .copy(vv = existing?.vv ?: emptyMap(), alt = existing?.alt),
+        )
+    }
+
     /** Utólag megadható, ki végezte el ténylegesen (a kimutatáshoz, R20). */
     fun setDoneBy(key: String, byId: String?) {
         val c = data.completions[key]?.takeIf { it.done && !it.deleted } ?: return

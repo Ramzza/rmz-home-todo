@@ -43,11 +43,17 @@ interface Rec<T : Rec<T>> {
     fun content(): Any
 }
 
+/**
+ * Feladatkategóriák. Új érték csak a végére vagy közéjük kerülhet, a meglévők neve nem változhat (sorosítás név szerint).
+ * A régebbi verzió az ismeretlen kategóriát házimunkának olvassa (R23).
+ */
 @Serializable
 enum class Category(val label: String, val emoji: String) {
     CHORE("Házimunka", "🧹"),
     SHOPPING("Bevásárlás", "🛒"),
     GOAL("Cél", "🎯"),
+    DOCTORAL("Doktori", "🎓"),
+    BEDTIME("Altatás alatt", "🌙"),
     OTHER("Egyéb", "📌"),
 }
 
@@ -92,6 +98,9 @@ data class Member(
     override fun content(): Any = copy(stamp = Stamp.ZERO, vv = emptyMap(), alt = null, res = false)
 }
 
+/** Kihagyható-e egy-egy alkalom (R24): csak az ismétlődő, dátumhoz vagy héthez kötött feladatoknál. */
+val RepeatType.recurring: Boolean get() = this != RepeatType.ONCE && this != RepeatType.ANYTIME
+
 /** Prioritás (R18): 1 = legfontosabb, 5 = legkevésbé fontos. */
 const val PRIORITY_HIGHEST = 1
 const val PRIORITY_LOWEST = 5
@@ -122,7 +131,7 @@ data class TaskDef(
 }
 
 /**
- * Egy alkalom elvégzése. Azonosító: az alkalom kulcsa (lásd [occKey]).
+ * Egy alkalom elvégzése vagy kihagyása. Azonosító: az alkalom kulcsa (lásd [occKey]).
  * A [title] és a [minutes] az elvégzés pillanatának pillanatképe, így a kimutatás (R20)
  * akkor is pontos marad, ha a feladatot később módosítják vagy törlik.
  */
@@ -136,6 +145,11 @@ data class Completion(
     val title: String? = null,
     val minutes: Int? = null,
     val category: Category? = null,
+    /**
+     * Az ismétlődő feladat ezen alkalma kimarad (R24): nem esedékes, nem számít a terhelésbe.
+     * Csak akkor érvényes, ha [done] hamis. A régebbi verzió nem ismeri, ott nyitott alkalomként látszik.
+     */
+    val skipped: Boolean = false,
     override val stamp: Stamp = Stamp.ZERO,
     override val deleted: Boolean = false,
     override val vv: Map<String, Long> = emptyMap(),
@@ -144,8 +158,8 @@ data class Completion(
 ) : Rec<Completion> {
     override fun meta(stamp: Stamp, vv: Map<String, Long>, alt: Completion?, res: Boolean) = copy(stamp = stamp, vv = vv, alt = alt, res = res)
 
-    /** Ha mindkét telefonon késznek jelölték, az nem ütközés, akkor sem, ha más-más nevén. */
-    override fun content(): Any = listOf(done, deleted)
+    /** Ha mindkét telefonon késznek jelölték (vagy kihagyták), az nem ütközés, akkor sem, ha más-más nevén. */
+    override fun content(): Any = listOf(done, skipped && !done, deleted)
 }
 
 /** Egy alkalom átosztása (R7). Ha létezik és nincs törölve, felülírja a feladat felelősét; null = Bárki. */

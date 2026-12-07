@@ -2,6 +2,7 @@ package hu.rmz.hometodo.data
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import hu.rmz.hometodo.model.TaskSort
 import hu.rmz.hometodo.model.newId
 import hu.rmz.hometodo.sync.Crypto
 import hu.rmz.hometodo.sync.Household
@@ -35,6 +36,8 @@ data class LocalConfig(
     val dataVersion: Long = 0,
     /** Az automatikus elosztás hány lezárt hetet vegyen figyelembe (0 = egyet sem, R20). */
     val balanceWeeks: Int = 4,
+    /** A feladatlista rendezése (R25). */
+    val taskSort: TaskSort = TaskSort.PRIORITY,
 )
 
 /** A háztartás kulcsának védelme. */

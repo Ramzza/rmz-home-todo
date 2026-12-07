@@ -21,6 +21,8 @@ class AppContainer(
     ctx: Context,
     protector: KeyProtector,
     syncFactory: ((AppContainer) -> SyncController)? = null,
+    /** Az időbélyegek órája; tesztben rögzíthető. */
+    now: () -> Long = System::currentTimeMillis,
 ) {
     private val dataFile = File(ctx.filesDir, "home.json")
     val config = ConfigRepo(File(ctx.filesDir, "config.json"), protector, Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android")
@@ -39,6 +41,7 @@ class AppContainer(
         initial = loadData(),
         deviceId = config.value.value.deviceId,
         persist = { d -> dataFile.writeAtomic(json.encodeToString(HomeData.serializer(), d)) },
+        now = now,
     )
 
     /**

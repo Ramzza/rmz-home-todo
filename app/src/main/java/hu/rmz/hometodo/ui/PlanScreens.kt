@@ -43,9 +43,10 @@ private fun LazyListScope.occSection(
 }
 
 private fun sectionTrailing(occs: List<Occ>): String? {
-    if (occs.isEmpty()) return null
-    val total = occs.sumOf { it.minutes }
-    val left = occs.filter { !it.done }.sumOf { it.minutes }
+    val counted = occs.filter { !it.skipped }
+    if (counted.isEmpty()) return null
+    val total = counted.sumOf { it.minutes }
+    val left = counted.filter { !it.done }.sumOf { it.minutes }
     return if (left == 0) "${Hu.minutes(total)} · kész" else "${Hu.minutes(total)} · hátra ${Hu.minutes(left)}"
 }
 

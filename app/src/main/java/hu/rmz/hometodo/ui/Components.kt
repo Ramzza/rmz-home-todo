@@ -50,7 +50,7 @@ import hu.rmz.hometodo.model.Load
 import hu.rmz.hometodo.model.Member
 import hu.rmz.hometodo.model.Occ
 import hu.rmz.hometodo.model.OccKind
-import hu.rmz.hometodo.model.RepeatType
+import hu.rmz.hometodo.model.recurring
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -113,17 +113,18 @@ fun OccRow(app: AppState, o: Occ, data: HomeData, showDate: Boolean = false, ope
             Text(
                 o.task.title,
                 style = MaterialTheme.typography.bodyLarge,
-                textDecoration = if (o.done) TextDecoration.LineThrough else null,
-                color = if (o.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                textDecoration = if (o.closed) TextDecoration.LineThrough else null,
+                color = if (o.closed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             val meta = buildList {
-                if (o.task.category != Category.CHORE) add(o.task.category.emoji)
+                if (o.skipped) add("⏭ Kihagyva")
+                add(o.task.category.emoji)
                 if (showDate && o.date != null && o.kind == OccKind.DATED) add(Hu.short(o.date))
                 if (o.minutes > 0) add(Hu.minutes(o.minutes))
-                if (o.task.repeat.type != RepeatType.ONCE && o.task.repeat.type != RepeatType.ANYTIME) add("↻")
-                if (o.task.category == Category.SHOPPING && openShop > 0 && !o.done) add("$openShop tétel a listán")
+                if (o.task.repeat.type.recurring) add("↻")
+                if (o.task.category == Category.SHOPPING && openShop > 0 && !o.closed) add("$openShop tétel a listán")
                 if (o.done && o.doneBy != null && o.doneBy != o.assigneeId) data.member(o.doneBy)?.let { add("kész: ${it.name}") }
             }.joinToString(" · ")
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -266,11 +267,29 @@ fun OccSheet(app: AppState, data: HomeData) {
                 MemberPicker(data.liveMembers, o.doneBy, onSelect = { app.setDoneBy(o, it) }, anyLabel = "Ismeretlen")
             }
             Spacer(Modifier.height(14.dp))
-            Button(onClick = { app.setDone(o, !o.done); app.sheet = null }, modifier = Modifier.fillMaxWidth()) {
+            if (o.skipped) {
+                Text("⏭ Ez az alkalom kimarad", Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.height(14.dp))
+            Button(onClick = { app.setDone(o, !o.done); app.sheet = null }, modifier = Modifier.fillMaxWidth().testTag("sheetDone")) {
                 Text(if (o.done) "Mégsem kész" else "Kész")
             }
+            val recurring = o.task.repeat.type.recurring
+            if (recurring && !o.done) {
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(onClick = { app.setSkipped(o, !o.skipped); app.sheet = null }, modifier = Modifier.fillMaxWidth().testTag("sheetSkip")) {
+                    Text(if (o.skipped) "Mégsem hagyom ki" else "Kihagyás (most nem kell)")
+                }
+                if (!o.skipped) {
+                    Text(
+                        "Csak ez az alkalom marad ki, a többi nem változik.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
             Spacer(Modifier.height(16.dp))
-            val recurring = o.task.repeat.type !in setOf(RepeatType.ONCE, RepeatType.ANYTIME)
             Text(if (recurring) "Ki csinálja ezt az alkalmat?" else "Ki csinálja?", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(6.dp))
             MemberPicker(data.liveMembers, o.assigneeId, onSelect = { app.assign(o, it) })
