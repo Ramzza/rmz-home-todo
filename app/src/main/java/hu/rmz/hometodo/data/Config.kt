@@ -20,6 +20,8 @@ import javax.crypto.spec.GCMParameterSpec
 @Serializable
 data class KnownPeer(val name: String, val host: String? = null, val port: Int? = null, val lastSync: Long = 0)
 
+const val NO_REMINDER = -1
+
 /** Csak ezen a telefonon tárolt beállítások (nem szinkronizálódnak). */
 @Serializable
 data class LocalConfig(
@@ -38,6 +40,11 @@ data class LocalConfig(
     val balanceWeeks: Int = 4,
     /** A feladatlista rendezése (R25). */
     val taskSort: TaskSort = TaskSort.PRIORITY,
+    /** Tömör nézet: a listákban csak a cím és a felelős látszik (R32). */
+    val compact: Boolean = false,
+    /** A naptárba küldés legutóbb választott naptára és emlékeztetője percben (R31); [NO_REMINDER] = nincs. */
+    val calendarId: Long? = null,
+    val calendarReminder: Int = 60,
 )
 
 /** A háztartás kulcsának védelme. */

@@ -118,6 +118,13 @@ data class TaskDef(
     val repeat: Repeat,
     val notes: String = "",
     val priority: Int = PRIORITY_DEFAULT,
+    /** Bevásárlás feladatnál az üzlet, amelynek a tételeit mutatja (R9); null = a teljes lista. */
+    val storeId: String? = null,
+    /**
+     * Egyszeri feladatnál az eredeti határidő, ha a feladat nem készült el időben, és
+     * automatikusan a következő napra került (R29). null = nem került át.
+     */
+    val carriedFrom: String? = null,
     override val stamp: Stamp = Stamp.ZERO,
     override val deleted: Boolean = false,
     override val vv: Map<String, Long> = emptyMap(),
@@ -248,6 +255,15 @@ data class HomeData(
 
     fun member(id: String?): Member? = id?.let { members[it] }?.takeIf { !it.deleted }
     fun store(id: String?): Store? = id?.let { stores[it] }?.takeIf { !it.deleted }
+
+    /**
+     * A Bevásárlás feladathoz tartozó nyitott tételek (R9): ha a feladathoz üzlet tartozik, csak annak a tételei,
+     * különben (vagy ha az üzletet azóta törölték) a teljes lista.
+     */
+    fun openShopItems(storeId: String?): List<ShopItem> {
+        val sid = store(storeId)?.id
+        return liveShopping.filter { !it.bought && (sid == null || it.storeId == sid) }
+    }
 
     fun maxStampTime(): Long = sequenceOf<Map<String, Rec<*>>>(members, tasks, completions, assignments, shopping, stores)
         .flatMap { it.values.asSequence() }

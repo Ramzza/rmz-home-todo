@@ -11,6 +11,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
@@ -18,16 +20,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -42,6 +48,7 @@ import hu.rmz.hometodo.ui.ConflictsScreen
 import hu.rmz.hometodo.ui.StatsScreen
 import hu.rmz.hometodo.ui.AppIcons
 import hu.rmz.hometodo.ui.AppState
+import hu.rmz.hometodo.ui.CalendarDialog
 import hu.rmz.hometodo.ui.HomeTheme
 import hu.rmz.hometodo.ui.OccSheet
 import hu.rmz.hometodo.ui.Overlay
@@ -160,8 +167,15 @@ fun AppRoot(app: AppState) {
         Unit
     }
 
-    BackHandler(enabled = app.overlays.isNotEmpty() || app.tab != Tab.TODAY) {
-        if (!app.back()) app.tab = Tab.TODAY
+    // A határidőig el nem végzett egyszeri teendők átkerülnek mára (R29), szinkron után is.
+    LaunchedEffect(data, app.today) { app.carryOver() }
+
+    BackHandler(enabled = app.overlays.isNotEmpty() || app.tab != Tab.TODAY || app.searching) {
+        when {
+            app.back() -> {}
+            app.searching -> app.closeSearch()
+            else -> app.tab = Tab.TODAY
+        }
     }
 
     val overlay = app.overlays.lastOrNull()
@@ -181,7 +195,26 @@ fun AppRoot(app: AppState) {
         Overlay.PairJoin -> PairJoinScreen(app, data)
         null -> MainScaffold(app, data, syncing = status.busy)
     }
-    if (overlay == null) OccSheet(app, data)
+    if (overlay == null) {
+        OccSheet(app, data)
+        CalendarDialog(app)
+    }
+}
+
+/** Keresőmező a felső sáv alatt (R30): az aktuális fül listáját szűri. */
+@Composable
+private fun SearchBar(app: AppState) {
+    val focus = remember { FocusRequester() }
+    OutlinedTextField(
+        value = app.query,
+        onValueChange = { app.query = it },
+        placeholder = { Text("Keresés…") },
+        singleLine = true,
+        leadingIcon = { Icon(AppIcons.Search, null) },
+        trailingIcon = { IconButton(onClick = { app.closeSearch() }) { Icon(AppIcons.Close, "Keresés bezárása") } },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).focusRequester(focus).testTag("searchField"),
+    )
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }
 
 @Composable
@@ -194,11 +227,21 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
         Tab.STATS -> "Kimutatás"
     }
     val conflicts = data.conflicts().size
-    val subtitle = if (app.tab == Tab.TODAY) Hu.long(app.today).replaceFirstChar { it.uppercase() } else null
+    val day = app.viewDay
+    val title2 = if (app.tab == Tab.TODAY && day != app.today) Hu.relDay(day, app.today) else title
+    val subtitle = if (app.tab == Tab.TODAY) Hu.long(day).replaceFirstChar { it.uppercase() } else null
+    val searchable = app.tab != Tab.STATS
+    val compactable = app.tab == Tab.TODAY || app.tab == Tab.WEEK || app.tab == Tab.TASKS
     Scaffold(
         topBar = {
             Column {
-            AppBar(title, subtitle) {
+            AppBar(title2, subtitle) {
+                if (searchable) IconButton(onClick = { if (app.searching) app.closeSearch() else app.searching = true }, modifier = Modifier.testTag("search")) {
+                    Icon(AppIcons.Search, "Keresés")
+                }
+                if (compactable) IconButton(onClick = { app.updateCompact(!app.compact) }, modifier = Modifier.testTag("compact")) {
+                    Icon(if (app.compact) AppIcons.Expand else AppIcons.Compact, if (app.compact) "Részletek mutatása" else "Tömör nézet")
+                }
                 IconButton(onClick = { app.sync.syncNow() }) {
                     Box(contentAlignment = Alignment.Center) {
                         if (syncing) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -207,6 +250,7 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
                 }
                 IconButton(onClick = { app.open(Overlay.Settings) }, modifier = Modifier.testTag("settings")) { Icon(AppIcons.Settings, "Beállítások") }
             }
+            if (searchable && app.searching) SearchBar(app)
             if (conflicts > 0) ConflictBanner(conflicts) { app.open(Overlay.Conflicts) }
             }
         },
@@ -226,7 +270,7 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
         },
         floatingActionButton = {
             if (app.tab != Tab.SHOPPING && app.tab != Tab.STATS) FloatingActionButton(
-                onClick = { app.open(Overlay.EditTask(null, defaultCategory(app.tab), if (app.tab == Tab.TODAY) app.today else null)) },
+                onClick = { app.open(Overlay.EditTask(null, defaultCategory(app.tab), if (app.tab == Tab.TODAY) app.viewDay else null)) },
                 modifier = Modifier.testTag("fab"),
             ) { Icon(AppIcons.Add, "Új feladat") }
         },

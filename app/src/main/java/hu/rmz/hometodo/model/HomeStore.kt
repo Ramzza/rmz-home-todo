@@ -2,6 +2,7 @@ package hu.rmz.hometodo.model
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -110,13 +111,40 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
     fun copyTask(id: String, title: String? = null): String? {
         val t = data.tasks[id]?.takeIf { !it.deleted } ?: return null
         val nid = newId()
-        saveTask(TaskDef(nid, title ?: t.title, t.category, t.assigneeId, t.minutes, t.repeat, t.notes, t.priority))
+        saveTask(TaskDef(nid, title ?: t.title, t.category, t.assigneeId, t.minutes, t.repeat, t.notes, t.priority, storeId = t.storeId))
         return nid
     }
 
     fun deleteTask(id: String) {
         val t = data.tasks[id] ?: return
         put(t.copy(deleted = true))
+    }
+
+    /**
+     * A határidőig el nem végzett egyszeri feladatok átkerülnek a [today] napra (R29); az eredeti határidő
+     * a [TaskDef.carriedFrom] mezőben marad. Ha az alkalmat valakire átosztották, az átkerül a feladat felelősének.
+     * Két telefon ugyanazt az eredményt írja, így ez nem okoz ütközést. @return az áthelyezett feladatok száma.
+     */
+    fun carryOverOnce(today: LocalDate): Int {
+        var n = 0
+        for (t in data.liveTasks) {
+            if (t.repeat.type != RepeatType.ONCE) continue
+            val due = Planner.startDate(t.repeat)
+            if (due >= today) continue
+            val key = occKey(t.id, due.toString())
+            if (data.completions[key]?.takeIf { !it.deleted }?.done == true) continue
+            val a = data.assignments[key]?.takeIf { !it.deleted }
+            put(
+                t.copy(
+                    repeat = t.repeat.copy(start = today.toString()),
+                    carriedFrom = t.carriedFrom ?: due.toString(),
+                    assigneeId = if (a != null) data.member(a.assigneeId)?.id else t.assigneeId,
+                ),
+            )
+            if (a != null) put(a.copy(deleted = true))
+            n++
+        }
+        return n
     }
 
     // --- Alkalmak (R6, R7, R20) ---

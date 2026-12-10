@@ -6,16 +6,19 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 
 ## Mit tud
 
-- **Ma:** a mai teendők, a lejárt egyszeriek, az e heti „bármikor” teendők és a határidő nélküli célok. Egy érintéssel kipipálható, és az alkalmazás rögzíti, ki végezte el (utólag javítható).
+- **Ma:** a mai teendők, az e heti „bármikor” teendők és a határidő nélküli célok. Egy érintéssel kipipálható, és az alkalmazás rögzíti, ki végezte el (utólag javítható). A nyilakkal vagy a dátumra koppintva bármelyik nap megnézhető, így pl. a holnap is megtervezhető; az új feladat a választott napra kerül.
+- **Áthozás:** az egyszeri teendő, ami a határidejéig nem készült el, automatikusan átkerül a következő napra, amíg el nem készül (látszik az eredeti határidő).
+- **Keresés és tömör nézet:** a felső sávban kereső (ékezet nélkül is talál) és tömör nézet kapcsoló, ami elrejti a részleteket (idő, prioritás), hogy egyben látszódjon minden teendő.
+- **Naptárba küldés:** az alkalom lapjáról egy teendő a telefon naptárába (pl. a Google Naptárba) tehető választott nappal, időponttal és emlékeztetővel (1 nappal / 1 órával előtte vagy egyéni). A dátumválasztókban a hét hétfővel kezdődik.
 - **Prioritás:** 1-től 5-ig (1 = legfontosabb), színkóddal; a listák napon belül eszerint rendeznek.
-- **Feladatok:** gyakoriság szerint csoportosítva, az egyszeri teendők külön (az elvégzettek összecsukva), vagy kategória szerint. Csoporton belül prioritás, ABC vagy határidő szerint rendezhető (határidőnél látszik a következő esedékesség). Bármely feladat lemásolható.
+- **Feladatok:** gyakoriság szerint csoportosítva, az egyszeri teendők külön (az elvégzettek összecsukva), vagy kategória szerint. Csoporton belül prioritás vagy határidő szerint rendezhető (határidőnél látszik a következő esedékesség). Bármely feladat lemásolható.
 - **Kategóriák:** 🧹 Házimunka, 🛒 Bevásárlás, 🎯 Cél, 🎓 Doktori, 🌙 Altatás alatt (a *Kategória szerint* nézetben egyben látszik, mit lehet egy altatás alatt elvégezni), 📌 Egyéb.
 - **Hét:** naptári hét vagy a következő 7 nap, napokra bontva és lapozhatóan.
 - **Terhelés:** személyenként az összes idő, a kész és a hátralévő idő percben. A kiosztatlan („Bárki”) teendőket egy gombbal kiegyenlítve lehet szétosztani.
 - **Alkalmankénti átosztás:** egy ismétlődő teendő egyetlen alkalma átadható a másiknak (pl. „ma te főzöl”), a többi alkalom nem változik.
 - **Kihagyás:** ha egy ismétlődő teendő egy alkalma nem releváns, az alkalom lapján kihagyható (és visszavonható). Áthúzva látszik, és nem számít a terhelésbe.
 - **Ismétlődés:** egyszeri, bármikor, naponta, N naponta, hetente kiválasztott napokon (N hetente), hetente egyszer bármikor, havonta, és egyéni: minden N nap / hét / hónap / év (pl. vízszűrő csere évente, valami 3 havonta).
-- **Bevásárlólista:** kötelező mennyiség és mértékegység (alapból db). A beírás után egy érintéssel a kívánt üzletbe kerül (Emag, Lidl, DM, Penny, Piac, Kávé, vagy saját); üzlet nélkül az „Általános” csoportba. Javaslatok a korábbi tételekből. A *Bevásárlás* kategóriájú feladatok mutatják a lista tételszámát, a lista pedig a következő bevásárlás napját és felelősét.
+- **Bevásárlólista:** kötelező mennyiség és mértékegység (alapból 1 db). A beírás után egy érintéssel a kívánt üzletbe kerül (Emag, Lidl, DM, Penny, Piac, Kávé, vagy saját); üzlet nélkül az „Általános” csoportba. Javaslatok a korábbi tételekből. A *Bevásárlás* kategóriájú feladatnál kiválasztható az üzlet, és a feladat annak a tételszámát mutatja (az alkalom lapján a tételeket is), a lista pedig a következő bevásárlás napját és felelősét.
 - **Kimutatás:** hetente ki mennyit végzett el (darab, idő), heti összevetés és az elmúlt hetek egyenlege. Az automatikus elosztás ezt beszámítja, így hosszabb távon is kiegyenlítődik a terhelés.
 - **Biztonsági mentés:** olvasható JSON fájlba, ami újabb verzióba vagy újratelepítés után betölthető.
 
@@ -35,7 +38,7 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 ## Verziók közötti kompatibilitás
 
 - Minden új mezőnek van alapértéke, ezért az új verzió beolvassa a régiek adatfájlját, mentését és szinkronüzenetét.
-- Az ismeretlen mezőket és értékeket az alkalmazás átugorja, így egy újabb verzió mentése is betölthető (a csak ott létező részek nélkül), és eltérő verziójú telefonok is szinkronizálnak. A régebbi verziójú telefonon végzett módosításoknál nincs ütközésfigyelés, ott a későbbi nyer. Az 1.2.0 előtti verzió az új kategóriákat (Doktori, Altatás alatt) házimunkának látja, a kihagyott alkalmat pedig nyitottnak; ettől az újabb telefonon nem változnak. Az évenkénti (egyéni) ismétlődést az 1.3.0 előtti verzió „12 havonta” szabályként látja, ugyanazokon a napokon.
+- Az ismeretlen mezőket és értékeket az alkalmazás átugorja, így egy újabb verzió mentése is betölthető (a csak ott létező részek nélkül), és eltérő verziójú telefonok is szinkronizálnak. A régebbi verziójú telefonon végzett módosításoknál nincs ütközésfigyelés, ott a későbbi nyer. Az 1.2.0 előtti verzió az új kategóriákat (Doktori, Altatás alatt) házimunkának látja, a kihagyott alkalmat pedig nyitottnak; ettől az újabb telefonon nem változnak. Az évenkénti (egyéni) ismétlődést az 1.3.0 előtti verzió „12 havonta” szabályként látja, ugyanazokon a napokon. Az 1.4.0 előtti verzió a Bevásárlás feladat üzletét nem ismeri (ott a teljes lista tételszáma látszik), és a nem elvégzett egyszeri teendőt nem hozza át, de az újabb telefon által áthozott határidőt látja.
 - Frissítés utáni első indításkor az alkalmazás másolatot készít a régi adatfájlról (`home.v<verzió>.bak.json`), az olvashatatlan adatfájlt pedig félreteszi (`home.broken-<idő>.json`), és nem írja felül.
 - Szabály a fejlesztéshez: új mező csak alapértékkel kerülhet be, meglévő mezőt nem szabad átnevezni vagy más jelentéssel használni, és a `Backup.VERSION` csak akkor nő, ha a régi olvasó már nem értené a mentést.
 
@@ -47,7 +50,7 @@ Korlát: a szinkronhoz mindkét telefonnak ugyanazon a hálózaton kell lennie. 
 2. **Második telefon** (ugyanazon a Wi-Fi-n): az első telefonon *Beállítások → Új telefon párosítása*, a másodikon *Csatlakozás egy meglévő telefonhoz*, majd válaszd ki az első telefont.
 3. Ellenőrizd, hogy a két kód egyezik, és mindkét telefonon nyomd meg az *Egyezik* gombot. Utána válaszd ki a saját nevedet.
 
-Android 13 vagy újabb rendszeren az alkalmazás értesítési engedélyt kér (ehhez kell a háttérszinkron értesítése), Android 17-től pedig helyi hálózati engedélyt is. Agresszív akkumulátor-kímélő gyártói beállításoknál (pl. Xiaomi, Samsung) érdemes kivenni az alkalmazást az optimalizálásból.
+A naptárba küldéshez az alkalmazás az első használatkor naptár-hozzáférést kér (enélkül a Naptár alkalmazás nyílik meg kitöltve). Android 13 vagy újabb rendszeren az alkalmazás értesítési engedélyt kér (ehhez kell a háttérszinkron értesítése), Android 17-től pedig helyi hálózati engedélyt is. Agresszív akkumulátor-kímélő gyártói beállításoknál (pl. Xiaomi, Samsung) érdemes kivenni az alkalmazást az optimalizálásból.
 
 ## Build
 
@@ -76,6 +79,8 @@ A release APK az alkalmazás saját kulcsával van aláírva (az 1.2.0-tól), í
   - `Backup`: olvasható, verziózott mentés
   - `HomeStore`: szálbiztos állapot és műveletek
   - `Format`: magyar szövegek
+  - `Search`: ékezetfüggetlen keresés
+  - `CalendarPlan`: a naptárba küldendő esemény (nap, időpont, emlékeztető)
 - `sync/` – tiszta Kotlin:
   - `Crypto`: AES-GCM, ECDH, HKDF
   - `SyncEngine`: keretezés, szinkron, párosítás és exportfájl
@@ -84,4 +89,5 @@ A release APK az alkalmazás saját kulcsával van aláírva (az 1.2.0-tól), í
   - `LanSync`: szerver, NSD és ütemezés
   - `SyncService`: előtérszolgáltatás és indítás bootoláskor
   - `Config`: helyi beállítások és Keystore
+  - `CalendarExport`: esemény és emlékeztető a telefon naptárába
 - `ui/` – Jetpack Compose képernyők

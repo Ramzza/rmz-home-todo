@@ -12,6 +12,7 @@ import hu.rmz.hometodo.model.HomeData
 import hu.rmz.hometodo.model.Occ
 import hu.rmz.hometodo.model.Planner
 import hu.rmz.hometodo.model.RecKind
+import hu.rmz.hometodo.model.Search
 import hu.rmz.hometodo.model.Stats
 import hu.rmz.hometodo.model.Repeat
 import hu.rmz.hometodo.model.RepeatType
@@ -62,10 +63,28 @@ class AppState(
     var statsWeekOffset by mutableIntStateOf(0)
     /** A részletező lapon mutatott alkalom. */
     var sheet by mutableStateOf<Occ?>(null)
+    /** A naptárba küldés párbeszédablakában lévő alkalom (R31). */
+    var calendarFor by mutableStateOf<Occ?>(null)
+
+    /** A „Ma” fülön választott nap (R28); null = mindig a mai nap. */
+    private var selectedDay by mutableStateOf<LocalDate?>(null)
+    val viewDay: LocalDate get() = selectedDay?.takeIf { it != today } ?: today
+    fun showDay(d: LocalDate) { selectedDay = if (d == today) null else d }
+
+    /** Keresés (R30): a keresőmező nyitva van-e, és mit keresünk. */
+    var searching by mutableStateOf(false)
+    var query by mutableStateOf("")
+    fun closeSearch() { searching = false; query = "" }
 
     val me: String? get() = config.value.value.myMemberId
 
-    fun refreshToday() { today = clockToday() }
+    fun refreshToday() {
+        today = clockToday()
+        carryOver()
+    }
+
+    /** A határidőig el nem végzett egyszeri teendők átkerülnek mára (R29). */
+    fun carryOver() = store.edit { carryOverOnce(today) }
 
     val startOfToday: Long get() = today.atStartOfDay(zone).toInstant().toEpochMilli()
     val zone: ZoneId get() = ZoneId.systemDefault()
@@ -74,10 +93,20 @@ class AppState(
     fun back(): Boolean = if (overlays.isNotEmpty()) { overlays.removeAt(overlays.lastIndex); true } else false
     fun close(o: Overlay) { overlays.remove(o) }
 
-    fun matches(o: Occ): Boolean = when (val w = who) {
+    fun matches(o: Occ): Boolean = matchesQuery(o.task) && when (val w = who) {
         Who.All -> true
         Who.Nobody -> o.assigneeId == null
         is Who.One -> o.assigneeId == w.id
+    }
+
+    fun matchesQuery(t: TaskDef): Boolean = Search.matches(query, t)
+
+    /** Tömör nézet (R32), ezen a telefonon megjegyezve. */
+    var compact by mutableStateOf(config.value.value.compact)
+        private set
+    fun updateCompact(on: Boolean) {
+        compact = on
+        config.update { it.copy(compact = on) }
     }
 
     /** Az alkalom friss állapota a jelenlegi adatokból. */

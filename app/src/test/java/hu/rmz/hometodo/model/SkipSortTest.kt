@@ -145,8 +145,8 @@ class TaskSortTest {
     private fun sorted(sort: TaskSort) = sortTasks(s.data.value.liveTasks, sort, s.data.value, today).map { it.id }
 
     @Test
-    fun alphabeticalUsesHungarianOrderIgnoringCase() {
-        assertEquals(listOf("a", "aa", "c", "o", "w", "z"), sorted(TaskSort.ALPHA))
+    fun alphabeticalSortIsNoLongerOffered() {
+        assertEquals(listOf(TaskSort.PRIORITY, TaskSort.DUE), TaskSort.entries)
     }
 
     @Test
@@ -179,10 +179,10 @@ class TaskSortTest {
 
     @Test
     fun groupingKeepsTheChosenOrderWithinGroups() {
-        val extra = TaskDef("b", "Babakaja", repeat = Repeat(RepeatType.DAILY, mon.toString()), priority = 1)
+        val extra = TaskDef("b", "Babakaja", repeat = Repeat(RepeatType.DAILY, today.plusDays(1).toString()), priority = 1)
         s.edit { put(extra) }
         val d = s.data.value
-        assertEquals(listOf("aa", "b"), groupByFrequency(d.liveTasks, TaskSort.ALPHA, d, today)[FreqGroup.DAILY]!!.map { it.id })
+        assertEquals(listOf("aa", "b"), groupByFrequency(d.liveTasks, TaskSort.DUE, d, today)[FreqGroup.DAILY]!!.map { it.id })
         assertEquals(listOf("b", "aa"), groupByFrequency(d.liveTasks, TaskSort.PRIORITY, d, today)[FreqGroup.DAILY]!!.map { it.id })
     }
 }
