@@ -287,8 +287,9 @@ fun sortTasks(tasks: List<TaskDef>, sort: TaskSort, data: HomeData, today: Local
     }
 }
 
-/** A feladatlista gyakoriság szerinti csoportjai (R17); az egyszeriek külön. */
+/** A feladatlista gyakoriság szerinti csoportjai (R17); az egyszeriek külön, elöl. */
 enum class FreqGroup(val label: String) {
+    ONCE("Egyszeri teendők"),
     DAILY("Naponta"),
     EVERY_N_DAYS("Néhány naponta"),
     WEEKLY("Hetente, adott napokon"),
@@ -296,7 +297,6 @@ enum class FreqGroup(val label: String) {
     MONTHLY("Havonta"),
     YEARLY("Évente vagy ritkábban"),
     ANYTIME("Bármikor / célok"),
-    ONCE("Egyszeri teendők"),
     ;
 
     companion object {

@@ -11,7 +11,7 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 - **Keresés és tömör nézet:** a felső sávban kereső (ékezet nélkül is talál) és tömör nézet kapcsoló, ami elrejti a részleteket (idő, prioritás), hogy egyben látszódjon minden teendő.
 - **Naptárba küldés:** az alkalom lapjáról egy teendő a telefon naptárába (pl. a Google Naptárba) tehető választott nappal, időponttal és emlékeztetővel (1 nappal / 1 órával előtte vagy egyéni). A dátumválasztókban a hét hétfővel kezdődik.
 - **Prioritás:** 1-től 5-ig (1 = legfontosabb), színkóddal; a listák napon belül eszerint rendeznek.
-- **Feladatok:** gyakoriság szerint csoportosítva, az egyszeri teendők külön (az elvégzettek összecsukva), vagy kategória szerint. Csoporton belül prioritás vagy határidő szerint rendezhető (határidőnél látszik a következő esedékesség). Bármely feladat lemásolható.
+- **Feladatok:** gyakoriság szerint csoportosítva, az egyszeri teendők külön, a lista elején (az elvégzettek összecsukva), vagy kategória szerint. Csoporton belül prioritás vagy határidő szerint rendezhető (határidőnél látszik a következő esedékesség). Bármely feladat lemásolható.
 - **Kategóriák:** 🧹 Házimunka, 🛒 Bevásárlás, 🎯 Cél, 🎓 Doktori, 🌙 Altatás alatt (a *Kategória szerint* nézetben egyben látszik, mit lehet egy altatás alatt elvégezni), 📌 Egyéb.
 - **Hét:** naptári hét vagy a következő 7 nap, napokra bontva és lapozhatóan.
 - **Terhelés:** személyenként az összes idő, a kész és a hátralévő idő percben. A kiosztatlan („Bárki”) teendőket egy gombbal kiegyenlítve lehet szétosztani.
