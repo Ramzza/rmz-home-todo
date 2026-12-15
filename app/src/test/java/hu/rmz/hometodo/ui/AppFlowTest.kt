@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.performTextInput
 import hu.rmz.hometodo.AppContainer
 import hu.rmz.hometodo.AppRoot
@@ -252,9 +253,12 @@ class AppFlowTest {
         tapTag("fab")
         rule.onNodeWithTag("title").performTextInput("Csapcsere")
         tapTag("save")
-        rule.onNodeWithTag("group:DAILY").assertIsDisplayed()
+        // az egyszeri teendők a lista elején, az ismétlődők előtt
+        rule.onNodeWithTag("group:ONCE").assertIsDisplayed()
+        val onceTop = rule.onNodeWithTag("group:ONCE").getUnclippedBoundsInRoot().top
+        val dailyTop = rule.onNodeWithTag("group:DAILY").getUnclippedBoundsInRoot().top
+        assertTrue(onceTop < dailyTop)
         rule.onNodeWithTag("group:WEEKLY_ANY").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithTag("group:ONCE").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("task:Csapcsere"))
         rule.onNodeWithTag("task:Csapcsere").assertIsDisplayed()
         rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("byCategory"))

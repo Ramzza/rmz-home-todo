@@ -197,7 +197,7 @@ class PriorityAndGroupingTest {
         assertEquals(FreqGroup.entries.toList(), g.keys.toList())
         assertEquals(listOf("1 naponta", "mosogatás"), g[FreqGroup.DAILY]!!.map { it.title })
         assertEquals(listOf("o1", "o2"), g[FreqGroup.ONCE]!!.map { it.id })
-        assertEquals(FreqGroup.ONCE, g.keys.last())
+        assertEquals(FreqGroup.ONCE, g.keys.first())
     }
 }
 
