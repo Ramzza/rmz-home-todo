@@ -56,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hu.rmz.hometodo.model.HomeData
+import hu.rmz.hometodo.model.GENERAL_STORE
 import hu.rmz.hometodo.model.Member
 import hu.rmz.hometodo.model.Store
 import hu.rmz.hometodo.sync.PairStage
@@ -84,7 +85,7 @@ private fun Small(text: String) = Text(text, style = MaterialTheme.typography.bo
 
 /** Beállítások: tagok, ki vagyok, szinkron, párosítás, tartalék fájl. */
 @Composable
-fun SettingsScreen(app: AppState, data: HomeData, onExport: () -> Unit, onImport: () -> Unit, onBackup: () -> Unit = {}, onRestore: () -> Unit = {}) {
+fun SettingsScreen(app: AppState, data: HomeData, onExport: () -> Unit, onImport: () -> Unit, onBackup: () -> Unit = {}, onRestore: () -> Unit = {}, onShopImport: () -> Unit = {}) {
     val cfg by app.config.value.collectAsState()
     val status by app.sync.status.collectAsState()
     var editMember by remember { mutableStateOf<Member?>(null) }
@@ -122,6 +123,10 @@ fun SettingsScreen(app: AppState, data: HomeData, onExport: () -> Unit, onImport
                 }
                 OutlinedButton(onClick = { newStore = true }) { Text("Új üzlet") }
                 Small("Ha egy tételnél nem választasz üzletet, az „$GENERAL_STORE” csoportba kerül.")
+            }
+            Section("Bevásárlólista betöltése táblázatból") {
+                Small("CSV fájl, pl. egy Google Táblázatból (Fájl → Letöltés → CSV). Az első sor a fejléc: pipa, mennyiség, mértékegység, tétel, kategória, üzlet; csak a „tétel” kötelező. A már meglévő tételek nem változnak. Elég az egyik telefonon betölteni, a másikra szinkronizálódik.")
+                OutlinedButton(onClick = onShopImport, modifier = Modifier.testTag("shopImport")) { Text("CSV betöltése") }
             }
             Section("Szinkron a telefonok között") {
                 Text(

@@ -190,36 +190,69 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
         }
     }
 
-    // --- Bevásárlás (R8, R21, R22) ---
+    // --- Bevásárlás (R8, R21, R22, R34, R35) ---
+    /** A már használt saját kategória írásmódja marad („kisállat” → „Kisállat”). */
+    private fun categoryName(name: String): String =
+        shopCategory(name).let { n -> data.shopCategories.firstOrNull { shopNameKey(it) == shopNameKey(n) } ?: n }
+
+    /** Az állandó lista ilyen nevű tétele az üzletben (null = Általános), vagy null, ha még nincs. */
+    private fun knownShop(name: String, storeId: String?): ShopItem? {
+        val key = storeId to shopNameKey(name)
+        return data.shopList.firstOrNull { data.shopKey(it) == key }
+    }
+
     /**
-     * Tétel felvétele kötelező mennyiséggel. Ha ugyanabban az üzletben már van ilyen nyitott tétel,
-     * annak a mennyisége frissül. @return a tétel azonosítója, vagy null, ha a név üres vagy a mennyiség nem pozitív.
+     * Tétel felvétele kötelező mennyiséggel. Ha ugyanabban az üzletben már van ilyen tétel, nem jön létre új:
+     * annak a mennyisége frissül, és ha ki volt pipálva, újra venni kell (R34).
+     * @return a tétel azonosítója, vagy null, ha a név üres vagy a mennyiség nem pozitív.
      */
-    fun addShop(name: String, amount: Double, unit: String = DEFAULT_UNIT, storeId: String? = null, byId: String? = null): String? {
+    fun addShop(name: String, amount: Double, unit: String = DEFAULT_UNIT, storeId: String? = null, byId: String? = null, category: String = ""): String? {
         val n = name.trim().replace(Regex("\\s+"), " ")
         if (n.isEmpty() || !(amount > 0) || amount.isInfinite()) return null
         val u = unit.trim().ifEmpty { DEFAULT_UNIT }
         val sid = storeId?.takeIf { data.store(it) != null }
-        val open = data.liveShopping.firstOrNull { !it.bought && it.storeId == sid && it.name.equals(n, ignoreCase = true) }
-        if (open != null) {
-            if (open.amount != amount || open.unit != u) put(open.copy(amount = amount, unit = u, qty = Hu.amount(amount, u)))
-            return open.id
+        val known = knownShop(n, sid)
+        if (known != null) {
+            val next = known.copy(
+                amount = amount, unit = u, qty = Hu.amount(amount, u), section = categoryName(category).ifEmpty { known.section },
+                bought = false, boughtBy = null, boughtAt = 0, addedBy = if (known.bought) byId else known.addedBy,
+            )
+            if (next != known) put(next)
+            return known.id
         }
         val id = newId()
-        put(ShopItem(id, n, Hu.amount(amount, u), addedBy = byId, amount = amount, unit = u, storeId = sid))
+        put(ShopItem(id, n, Hu.amount(amount, u), addedBy = byId, amount = amount, unit = u, storeId = sid, section = categoryName(category)))
         return id
     }
 
-    fun setBought(id: String, bought: Boolean, byId: String?) {
-        val i = data.shopping[id] ?: return
-        put(i.copy(bought = bought, boughtBy = if (bought) byId else null, boughtAt = if (bought) now() else 0))
+    /**
+     * Ha az üzletben már van ilyen tétel, az a megjegyzett mennyiségével újra venni kell (R34).
+     * @return hamis, ha nincs ilyen tétel.
+     */
+    fun needShop(name: String, storeId: String?, byId: String?): Boolean {
+        val known = knownShop(name, data.store(storeId)?.id) ?: return false
+        if (known.bought) setBought(known.id, false, byId)
+        return true
     }
 
-    fun updateShop(id: String, name: String, amount: Double, unit: String, storeId: String?) {
+    /** A pipa be- vagy kivétele (R34): kipipálva megvan, pipa nélkül venni kell. A tétel a listán marad. */
+    fun setBought(id: String, bought: Boolean, byId: String?) {
         val i = data.shopping[id] ?: return
-        if (name.isBlank() || !(amount > 0)) return
+        put(
+            i.copy(
+                bought = bought, boughtBy = if (bought) byId else null, boughtAt = if (bought) now() else 0,
+                addedBy = if (bought) i.addedBy else byId ?: i.addedBy,
+            ),
+        )
+    }
+
+    /** @param amount null csak akkor lehet, ha a tételnek eddig sem volt szám szerinti mennyisége (importált tétel, R35). */
+    fun updateShop(id: String, name: String, amount: Double?, unit: String, storeId: String?, category: String? = null) {
+        val i = data.shopping[id] ?: return
+        if (name.isBlank() || (if (amount == null) i.amount != null else !(amount > 0))) return
         val u = unit.trim().ifEmpty { DEFAULT_UNIT }
-        put(i.copy(name = name.trim(), amount = amount, unit = u, qty = Hu.amount(amount, u), storeId = storeId?.takeIf { data.store(it) != null }))
+        val q = if (amount == null) i else i.copy(amount = amount, unit = u, qty = Hu.amount(amount, u))
+        put(q.copy(name = name.trim(), storeId = storeId?.takeIf { data.store(it) != null }, section = category?.let(::categoryName) ?: i.section))
     }
 
     fun moveShop(id: String, storeId: String?) {
@@ -228,14 +261,44 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
         if (i.storeId != sid) put(i.copy(storeId = sid))
     }
 
+    /** Törlés az állandó listáról, a tétel korábbi (rejtett) megvett példányaival együtt. */
     fun deleteShop(id: String) {
-        val i = data.shopping[id] ?: return
-        put(i.copy(deleted = true))
+        val i = data.shopping[id]?.takeIf { !it.deleted } ?: return
+        val key = data.shopKey(i)
+        data.liveShopping.filter { it.id == id || (it.bought && data.shopKey(it) == key) }.forEach { put(it.copy(deleted = true)) }
     }
 
-    fun clearBought() {
-        data.liveShopping.filter { it.bought }.forEach { put(it.copy(deleted = true)) }
+    /**
+     * Táblázatból beolvasott tételek felvétele (R35). A már meglévő tétel nem változik. Az azonosító az üzletből és
+     * a névből készül, így ha mindkét telefonon betöltik ugyanazt a fájlt, szinkron után sem lesz minden kétszer.
+     */
+    fun importShop(rows: List<ShopCsv.Row>): ShopImport {
+        val known = data.liveShopping.mapTo(HashSet()) { data.shopKey(it) }
+        var added = 0
+        var needed = 0
+        for (r in rows) {
+            val storeKey = shopNameKey(r.store)
+            val sid = if (storeKey.isEmpty() || storeKey == shopNameKey(GENERAL_STORE)) null else importStore(r.store)
+            val id = importId("shop", storeKey, shopNameKey(r.name))
+            // Élő azonosító más néven: a korábban betöltött tételt azóta átnevezték vagy áthelyezték.
+            if (!known.add(sid to shopNameKey(r.name)) || data.shopping[id]?.deleted == false) continue
+            put(ShopItem(id, r.name, r.qty, bought = !r.needed, amount = r.amount, unit = r.unit, storeId = sid, section = categoryName(r.category)))
+            added++
+            if (r.needed) needed++
+        }
+        return ShopImport(added, rows.size - added, needed)
     }
+
+    private fun importStore(name: String): String {
+        data.liveStores.firstOrNull { shopNameKey(it.name) == shopNameKey(name) }?.let { return it.id }
+        val id = importId("store", shopNameKey(name))
+        if (data.store(id) == null) put(Store(id, name, order = nextStoreOrder()))
+        return id
+    }
+
+    private fun importId(vararg parts: String) = UUID.nameUUIDFromBytes(parts.joinToString("\n").toByteArray()).toString()
+
+    private fun nextStoreOrder() = (data.stores.values.maxOfOrNull { it.order } ?: -1) + 1
 
     // --- Üzletek (R22) ---
     fun addStore(name: String): String? {
@@ -243,7 +306,7 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
         if (n.isEmpty()) return null
         data.liveStores.firstOrNull { it.name.equals(n, ignoreCase = true) }?.let { return it.id }
         val id = newId()
-        put(Store(id, n, order = (data.stores.values.maxOfOrNull { it.order } ?: -1) + 1))
+        put(Store(id, n, order = nextStoreOrder()))
         return id
     }
 
@@ -253,7 +316,7 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
         put(s.copy(name = name.trim()))
     }
 
-    /** Az üzlet törlésekor a nyitott tételei az Általános listába kerülnek. */
+    /** Az üzlet törlésekor a tételei az Általános listába kerülnek. */
     fun deleteStore(id: String) {
         val s = data.stores[id] ?: return
         put(s.copy(deleted = true))
@@ -281,14 +344,15 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
     }
 }
 
-/** Korábban felvett, most nem nyitott tételek gyakoriság szerint, a legutóbbi mennyiséggel és üzlettel (R8). */
-fun HomeData.shopSuggestions(limit: Int = 12): List<ShopItem> {
-    val open = liveShopping.filter { !it.bought }.map { it.name.lowercase() }.toSet()
-    return shopping.values
-        .groupBy { it.name.trim().lowercase() }
-        .filterKeys { it.isNotEmpty() && it !in open }
-        .entries
-        .sortedWith(compareByDescending<Map.Entry<String, List<ShopItem>>> { it.value.size }.thenByDescending { e -> e.value.maxOf { it.stamp.t } })
+/** Egy táblázat betöltésének eredménye (R35). */
+data class ShopImport(val added: Int, val known: Int, val needed: Int)
+
+/** Az állandó lista kipipált tételei, amelyek a beírt szövegre illenek; elöl, amelyik azzal kezdődik (R8). */
+fun HomeData.shopSuggestions(query: String, limit: Int = 8): List<ShopItem> {
+    val q = Search.fold(query)
+    if (q.isEmpty()) return emptyList()
+    return shopList
+        .filter { it.bought && Search.matches(q, it.name) }
+        .sortedWith(compareBy({ !Search.fold(it.name).startsWith(q) }, { it.name.lowercase() }))
         .take(limit)
-        .map { e -> e.value.maxBy { it.stamp.t } }
 }

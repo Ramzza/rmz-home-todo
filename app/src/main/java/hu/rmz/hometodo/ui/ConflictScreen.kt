@@ -32,6 +32,7 @@ import hu.rmz.hometodo.model.Assignment
 import hu.rmz.hometodo.model.Completion
 import hu.rmz.hometodo.model.Conflict
 import hu.rmz.hometodo.model.HomeData
+import hu.rmz.hometodo.model.GENERAL_STORE
 import hu.rmz.hometodo.model.Hu
 import hu.rmz.hometodo.model.Member
 import hu.rmz.hometodo.model.Rec
@@ -162,6 +163,7 @@ private fun describe(r: Rec<*>, data: HomeData): Map<String, String> {
             "Név" to r.name,
             "Mennyiség" to r.qtyText.ifBlank { "–" },
             "Üzlet" to (data.store(r.storeId)?.name ?: GENERAL_STORE),
+            "Kategória" to r.category.ifBlank { "–" },
         )
         is Member -> linkedMapOf("Állapot" to state, "Név" to r.name, "Szín" to "#%06X".format(r.color and 0xFFFFFF))
         is Store -> linkedMapOf("Állapot" to state, "Név" to r.name)

@@ -42,6 +42,8 @@ data class LocalConfig(
     val taskSort: TaskSort = TaskSort.PRIORITY,
     /** Tömör nézet: a listákban csak a cím és a felelős látszik (R32). */
     val compact: Boolean = false,
+    /** A bevásárlólista kategória szerint csoportosít; hamis = üzlet szerint (R36). */
+    val shopByCategory: Boolean = false,
     /** A naptárba küldés legutóbb választott naptára és emlékeztetője percben (R31); [NO_REMINDER] = nincs. */
     val calendarId: Long? = null,
     val calendarReminder: Int = 60,

@@ -68,11 +68,17 @@ object Hu {
         val (q, name) = parseShop(input)
         if (q.isEmpty()) return Triple(name, null, null)
         val m = Regex("""^(\d+(?:[.,]\d+)?)\s*(\p{L}*)\.?$""").matchEntire(q) ?: return Triple(name, null, null)
-        val unit = m.groupValues[2].lowercase().takeIf { it.isNotEmpty() }?.let { u -> ShopUnits.firstOrNull { it == u } ?: if (u == "cs") "csomag" else u }
-        return Triple(name, parseAmount(m.groupValues[1]), unit)
+        return Triple(name, parseAmount(m.groupValues[1]), m.groupValues[2].takeIf { it.isNotEmpty() }?.let(::unit))
     }
 
-    private val qtyRegex = Regex("""^(\d+(?:[.,]\d+)?\s*(?:kg|dkg|g|l|dl|ml|db|cs|csomag|doboz|üveg|tekercs|szál|fej|gerezd)?\.?)\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val unitAliases = mapOf(
+        "cs" to "csomag", "köt" to "kötés", "dbz" to "doboz", "darab" to "db", "liter" to "l", "tek" to "tekercs", "tekerék" to "tekercs",
+    )
+
+    /** Egységes mértékegység: „cs.” → „csomag”, „L” → „l”. */
+    fun unit(s: String): String = s.trim().trimEnd('.').lowercase().let { unitAliases[it] ?: it }
+
+    private val qtyRegex = Regex("""^(\d+(?:[.,]\d+)?\s*(?:kg|dkg|g|l|dl|ml|db|cs|csomag|doboz|üveg|tekercs|kötés|köt|szál|fej|gerezd)?\.?)\s+(.+)$""", RegexOption.IGNORE_CASE)
 
     /** „2 kg alma” → ("2 kg", "alma"); „tej” → ("", "tej") (R8). */
     fun parseShop(input: String): Pair<String, String> {
