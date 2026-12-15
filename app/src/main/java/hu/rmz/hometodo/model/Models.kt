@@ -203,13 +203,28 @@ data class Store(
 }
 
 /** Mértékegységek a bevásárlólistához (R21); az első az alapértelmezett. */
-val ShopUnits = listOf("db", "kg", "dkg", "g", "l", "dl", "ml", "csomag", "doboz", "üveg", "tekercs")
+val ShopUnits = listOf("db", "kg", "dkg", "g", "l", "dl", "ml", "csomag", "doboz", "üveg", "tekercs", "kötés", "szál", "fej")
 const val DEFAULT_UNIT = "db"
+
+/** Az üzlet nélküli tételek csoportja (R22). */
+const val GENERAL_STORE = "Általános"
+
+/** Az üzleten belüli részlegek, a lista sorrendjében (R34). Más név is megadható, az a végére kerül. */
+val ShopSections = listOf(
+    "Kenyérféle", "Zöldségek", "Gyümölcs", "Húsféle", "Üveges", "Friss tészta", "Édesség", "Tejtermékek", "Fagyasztott", "Tartós élelmiszer", "Háztartás",
+)
+
+/** Két tétel ugyanaz, ha a nevük kis- és nagybetűtől és szóközöktől eltekintve egyezik. */
+fun shopNameKey(name: String): String = name.trim().replace(Regex("\\s+"), " ").lowercase()
 
 /** Az induló üzletek (R22). Rögzített azonosítóval, hogy két telefonon se jöjjenek létre kétszer. */
 val DefaultStores = listOf("Emag", "Lidl", "DM", "Penny", "Piac", "Kávé")
     .mapIndexed { i, name -> Store("store-${i + 1}", name, order = i, stamp = Stamp(1, "")) }
 
+/**
+ * Az állandó bevásárlólista egy tétele (R34). Vásárlás után is a listán marad:
+ * [bought] = igaz, ha ki van pipálva (most nem kell), hamis, ha venni kell.
+ */
 @Serializable
 data class ShopItem(
     override val id: String,
@@ -225,6 +240,8 @@ data class ShopItem(
     val unit: String = "",
     /** null = Általános (R22). */
     val storeId: String? = null,
+    /** Részleg az üzleten belül (R34), pl. „Zöldségek”; üres = nincs megadva. */
+    val section: String = "",
     override val stamp: Stamp = Stamp.ZERO,
     override val deleted: Boolean = false,
     override val vv: Map<String, Long> = emptyMap(),
@@ -255,6 +272,21 @@ data class HomeData(
 
     fun member(id: String?): Member? = id?.let { members[it] }?.takeIf { !it.deleted }
     fun store(id: String?): Store? = id?.let { stores[it] }?.takeIf { !it.deleted }
+
+    /** Ugyanabban az üzletben ugyanaz a név ugyanazt a tételt jelenti (R34). */
+    fun shopKey(i: ShopItem): Pair<String?, String> = store(i.storeId)?.id to shopNameKey(i.name)
+
+    /**
+     * Az állandó lista (R34): minden felvett tétel, kipipálva is. A korábbi verziókban ugyanabból a tételből
+     * több megvett példány is összegyűlhetett; ezekből csak a nyitott, ennek híján a legutóbbi látszik.
+     */
+    val shopList: List<ShopItem>
+        get() = liveShopping.groupBy { shopKey(it) }.values
+            .flatMap { same -> same.filter { !it.bought }.ifEmpty { listOf(same.maxBy { it.stamp }) } }
+
+    /** A választható részlegek: az alapértelmezettek, majd a listán használt egyéb nevek ABC-ben. */
+    val shopSections: List<String>
+        get() = ShopSections + liveShopping.map { it.section }.filter { it.isNotBlank() && it !in ShopSections }.distinct().sortedBy { it.lowercase() }
 
     /**
      * A Bevásárlás feladathoz tartozó nyitott tételek (R9): ha a feladathoz üzlet tartozik, csak annak a tételei,

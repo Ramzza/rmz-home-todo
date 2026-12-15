@@ -18,7 +18,9 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 - **Alkalmankénti átosztás:** egy ismétlődő teendő egyetlen alkalma átadható a másiknak (pl. „ma te főzöl”), a többi alkalom nem változik.
 - **Kihagyás:** ha egy ismétlődő teendő egy alkalma nem releváns, az alkalom lapján kihagyható (és visszavonható). Áthúzva látszik, és nem számít a terhelésbe.
 - **Ismétlődés:** egyszeri, bármikor, naponta, N naponta, hetente kiválasztott napokon (N hetente), hetente egyszer bármikor, havonta, és egyéni: minden N nap / hét / hónap / év (pl. vízszűrő csere évente, valami 3 havonta).
-- **Bevásárlólista:** kötelező mennyiség és mértékegység (alapból 1 db). A beírás után egy érintéssel a kívánt üzletbe kerül (Emag, Lidl, DM, Penny, Piac, Kávé, vagy saját); üzlet nélkül az „Általános” csoportba. Javaslatok a korábbi tételekből. A *Bevásárlás* kategóriájú feladatnál kiválasztható az üzlet, és a feladat annak a tételszámát mutatja (az alkalom lapján a tételeket is), a lista pedig a következő bevásárlás napját és felelősét.
+- **Bevásárlólista:** állandó lista, amit nem kell mindig újra beírni. A pipa azt jelenti, hogy megvan; amire szükség van, annál vedd ki a pipát a *Teljes lista* nézetben (vagy írd be a nevét, és érintsd meg a javaslatot). A boltban a *Venni kell* nézet csak a pipa nélkülieket mutatja, üzletre is szűrhető, és amit kipipálsz, azonnal eltűnik. Üzletenként (Emag, Lidl, DM, Penny, Piac, Kávé, vagy saját; üzlet nélkül „Általános”) és azon belül részlegenként csoportosít. Új tétel mennyiséggel és mértékegységgel vehető fel (alapból 1 db).
+- **Bevásárlás feladat:** a *Bevásárlás* kategóriájú feladatnál kiválasztható az üzlet, és a feladat annak a venni való tételszámát mutatja (az alkalom lapján a tételeket is), a lista pedig a következő bevásárlás napját és felelősét.
+- **Lista betöltése táblázatból:** CSV fájlból (pl. Google Táblázat), lásd [lent](#bevásárlólista-betöltése-táblázatból).
 - **Kimutatás:** hetente ki mennyit végzett el (darab, idő), heti összevetés és az elmúlt hetek egyenlege. Az automatikus elosztás ezt beszámítja, így hosszabb távon is kiegyenlítődik a terhelés.
 - **Biztonsági mentés:** olvasható JSON fájlba, ami újabb verzióba vagy újratelepítés után betölthető.
 
@@ -39,6 +41,7 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 
 - Minden új mezőnek van alapértéke, ezért az új verzió beolvassa a régiek adatfájlját, mentését és szinkronüzenetét.
 - Az ismeretlen mezőket és értékeket az alkalmazás átugorja, így egy újabb verzió mentése is betölthető (a csak ott létező részek nélkül), és eltérő verziójú telefonok is szinkronizálnak. A régebbi verziójú telefonon végzett módosításoknál nincs ütközésfigyelés, ott a későbbi nyer. Az 1.2.0 előtti verzió az új kategóriákat (Doktori, Altatás alatt) házimunkának látja, a kihagyott alkalmat pedig nyitottnak; ettől az újabb telefonon nem változnak. Az évenkénti (egyéni) ismétlődést az 1.3.0 előtti verzió „12 havonta” szabályként látja, ugyanazokon a napokon. Az 1.4.0 előtti verzió a Bevásárlás feladat üzletét nem ismeri (ott a teljes lista tételszáma látszik), és a nem elvégzett egyszeri teendőt nem hozza át, de az újabb telefon által áthozott határidőt látja.
+- **Az 1.5.0-ra mindkét telefont frissítsd, mielőtt az állandó bevásárlólistát használjátok.** A régebbi verzióban a kipipált tételek „Megvett”-ként látszanak, és az ottani *Törlés* gomb az állandó lista összes kipipált tételét törölné (szinkron után mindkét telefonon). A részleget a régebbi verzió nem ismeri, az ott módosított tételről lekerül.
 - Frissítés utáni első indításkor az alkalmazás másolatot készít a régi adatfájlról (`home.v<verzió>.bak.json`), az olvashatatlan adatfájlt pedig félreteszi (`home.broken-<idő>.json`), és nem írja felül.
 - Szabály a fejlesztéshez: új mező csak alapértékkel kerülhet be, meglévő mezőt nem szabad átnevezni vagy más jelentéssel használni, és a `Backup.VERSION` csak akkor nő, ha a régi olvasó már nem értené a mentést.
 
@@ -49,6 +52,20 @@ Korlát: a szinkronhoz mindkét telefonnak ugyanazon a hálózaton kell lennie. 
 1. **Első telefon:** add meg a neveket → *Létrehozás* (ha kéred, példa feladatokkal).
 2. **Második telefon** (ugyanazon a Wi-Fi-n): az első telefonon *Beállítások → Új telefon párosítása*, a másodikon *Csatlakozás egy meglévő telefonhoz*, majd válaszd ki az első telefont.
 3. Ellenőrizd, hogy a két kód egyezik, és mindkét telefonon nyomd meg az *Egyezik* gombot. Utána válaszd ki a saját nevedet.
+
+### Bevásárlólista betöltése táblázatból
+
+*Beállítások → Bevásárlólista betöltése táblázatból → CSV betöltése.* Elég az egyik telefonon, a másikra szinkronizálódik. Az első sor a fejléc:
+
+```csv
+pipa,mennyiség,mértékegység,tétel,részleg,üzlet
+TRUE,1,l,tej,Tejtermékek,Lidl
+FALSE,2,kg,alma,Gyümölcs,Piac
+```
+
+- A `pipa` TRUE / IGAZ, ha megvan; üresen vagy FALSE értékkel a tétel venni való.
+- Csak a `tétel` oszlop kötelező, a sorrend tetszőleges. A mennyiség lehet „1 cs” alakú vagy szöveg („kis adag”) is. Az ismeretlen üzlet létrejön, üzlet nélkül a tétel az „Általános” csoportba kerül.
+- A már meglévő (azonos nevű és üzletű) tétel nem változik, így a betöltés megismételhető.
 
 A naptárba küldéshez az alkalmazás az első használatkor naptár-hozzáférést kér (enélkül a Naptár alkalmazás nyílik meg kitöltve). Android 13 vagy újabb rendszeren az alkalmazás értesítési engedélyt kér (ehhez kell a háttérszinkron értesítése), Android 17-től pedig helyi hálózati engedélyt is. Agresszív akkumulátor-kímélő gyártói beállításoknál (pl. Xiaomi, Samsung) érdemes kivenni az alkalmazást az optimalizálásból.
 
@@ -80,6 +97,7 @@ A release APK az alkalmazás saját kulcsával van aláírva (az 1.2.0-tól), í
   - `HomeStore`: szálbiztos állapot és műveletek
   - `Format`: magyar szövegek
   - `Search`: ékezetfüggetlen keresés
+  - `ShopCsv`: bevásárlólista beolvasása CSV táblázatból
   - `CalendarPlan`: a naptárba küldendő esemény (nap, időpont, emlékeztető)
 - `sync/` – tiszta Kotlin:
   - `Crypto`: AES-GCM, ECDH, HKDF

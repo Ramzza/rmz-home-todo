@@ -227,9 +227,10 @@ class StoreAndFormatTest {
         val tej = s.data.value.liveShopping.first { it.name == "Tej" }
         assertEquals("2 l", tej.qtyText)
         assertEquals("2 l", tej.qty) // a régebbi verziójú telefon ezt látja
-        s.edit { setBought(tej.id, true, "b"); clearBought() }
-        assertEquals(listOf("kenyér"), s.data.value.liveShopping.map { it.name })
-        val sugg = s.data.value.shopSuggestions().single()
+        assertTrue(s.data.value.shopSuggestions("te").isEmpty()) // még a venni valók között van
+        s.edit { setBought(tej.id, true, "b") }
+        assertTrue(s.data.value.shopSuggestions("").isEmpty())
+        val sugg = s.data.value.shopSuggestions("te").single()
         assertEquals(Triple("Tej", 2.0, "l"), Triple(sugg.name, sugg.amount, sugg.unit))
     }
 

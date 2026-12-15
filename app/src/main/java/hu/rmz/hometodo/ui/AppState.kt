@@ -13,6 +13,9 @@ import hu.rmz.hometodo.model.Occ
 import hu.rmz.hometodo.model.Planner
 import hu.rmz.hometodo.model.RecKind
 import hu.rmz.hometodo.model.Search
+import hu.rmz.hometodo.model.ShopCsv
+import hu.rmz.hometodo.model.ShopImport
+import hu.rmz.hometodo.model.ShopItem
 import hu.rmz.hometodo.model.Stats
 import hu.rmz.hometodo.model.Repeat
 import hu.rmz.hometodo.model.RepeatType
@@ -40,6 +43,12 @@ sealed interface Who {
     data object All : Who
     data object Nobody : Who
     data class One(val id: String) : Who
+}
+
+/** Üzletszűrő a bevásárlólistához (R34); [One.storeId] null = Általános. */
+sealed interface ShopFilter {
+    data object All : ShopFilter
+    data class One(val storeId: String?) : ShopFilter
 }
 
 /** A felület állapota és a felhasználói műveletek. */
@@ -75,6 +84,10 @@ class AppState(
     var searching by mutableStateOf(false)
     var query by mutableStateOf("")
     fun closeSearch() { searching = false; query = "" }
+
+    /** A bevásárlólista szűrői (R34): a teljes állandó lista vagy csak a venni valók, és melyik üzlet. */
+    var shopFull by mutableStateOf(false)
+    var shopStore by mutableStateOf<ShopFilter>(ShopFilter.All)
 
     val me: String? get() = config.value.value.myMemberId
 
@@ -144,10 +157,31 @@ class AppState(
     fun setBalanceWeeks(weeks: Int) = config.update { it.copy(balanceWeeks = weeks.coerceIn(0, 52)) }
 
     /** Bevásárlólista tétel kötelező mennyiséggel és választott üzlettel (R21, R22). */
-    fun addShop(name: String, amount: Double, unit: String, storeId: String?): Boolean {
+    fun addShop(name: String, amount: Double, unit: String, storeId: String?, section: String = ""): Boolean {
         var id: String? = null
-        store.edit { id = addShop(name, amount, unit, storeId, me) }
+        store.edit { id = addShop(name, amount, unit, storeId, me, section) }
         return id != null
+    }
+
+    /** Az üzlet már ismert tétele a megjegyzett mennyiségével újra kell (R34). Hamis, ha nincs ilyen tétel. */
+    fun needShop(name: String, storeId: String?): Boolean {
+        var found = false
+        store.edit { found = needShop(name, storeId, me) }
+        return found
+    }
+
+    fun setBought(item: ShopItem, bought: Boolean) = store.edit { setBought(item.id, bought, me) }
+
+    /** Bevásárlólista betöltése CSV-ből (R35). @return felhasználónak szóló üzenet. */
+    fun importShopping(text: String): String {
+        val parsed = ShopCsv.parse(text)
+        var r = ShopImport(0, 0, 0)
+        store.edit { r = importShop(parsed.rows) }
+        return listOfNotNull(
+            "${r.added} új tétel betöltve" + if (r.needed > 0) " (${r.needed} venni való)" else "",
+            if (r.known > 0) "${r.known} már megvolt" else null,
+            if (parsed.skipped > 0) "${parsed.skipped} sor név nélkül kimaradt" else null,
+        ).joinToString(", ") + "."
     }
 
     fun resolve(kind: RecKind, id: String, useOther: Boolean) = store.edit { resolve(kind, id, useOther) }

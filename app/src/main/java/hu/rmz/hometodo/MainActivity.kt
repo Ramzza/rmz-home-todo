@@ -149,6 +149,9 @@ fun AppRoot(app: AppState) {
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) toast(ctx, runCatching { app.restoreHousehold(readText(uri)) }.getOrElse { it.message ?: "Sikertelen visszaállítás" })
     }
+    val shopImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) toast(ctx, runCatching { app.importShopping(readText(uri)) }.getOrElse { it.message ?: "Sikertelen betöltés" })
+    }
     val backupName = { "otthoni-teendok-mentes-${LocalDate.now()}.json" }
 
     val onExport = {
@@ -189,6 +192,7 @@ fun AppRoot(app: AppState) {
             app, data, onExport, onImport = { importLauncher.launch(arrayOf("*/*")) },
             onBackup = { backupSaveLauncher.launch(backupName()) },
             onRestore = { backupOpenLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
+            onShopImport = { shopImportLauncher.launch(arrayOf("*/*")) },
         )
         Overlay.Conflicts -> ConflictsScreen(app, data)
         Overlay.PairHost -> PairHostScreen(app)

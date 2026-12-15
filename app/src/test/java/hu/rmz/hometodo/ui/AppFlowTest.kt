@@ -19,6 +19,7 @@ import hu.rmz.hometodo.AppRoot
 import hu.rmz.hometodo.data.PlainKeyProtector
 import hu.rmz.hometodo.model.Category
 import hu.rmz.hometodo.model.CustomRepeat
+import hu.rmz.hometodo.model.GENERAL_STORE
 import hu.rmz.hometodo.model.RepeatUnit
 import hu.rmz.hometodo.model.Planner
 import hu.rmz.hometodo.model.TaskSort
@@ -222,13 +223,108 @@ class AppFlowTest {
     fun newStoreGetsItsOwnOneTapButton() {
         createHousehold()
         tapTag("tab:SHOPPING")
+        rule.onNodeWithTag("shopName").performTextInput("sampon")
         rule.onNodeWithTag("newStore").assertIsDisplayed()
         // (A párbeszédablakok Robolectricen nem tesztelhetők; az üzlet felvétele a modelltesztekben is szerepel.)
         app.store.edit { addStore("Rossmann") }
         rule.waitForIdle()
-        rule.onNodeWithTag("shopName").performTextInput("sampon")
         tapTag("addTo:Rossmann")
         rule.onNodeWithTag("storeGroup:Rossmann").assertIsDisplayed()
+    }
+
+    /** R34: kipipálva eltűnik a venni valók közül, de a listán marad, és a pipa kivételével újra kell. */
+    @Test
+    fun tickedItemStaysOnThePermanentListAndCanBeNeededAgain() {
+        createHousehold()
+        val lidl = app.store.data.value.liveStores.first { it.name == "Lidl" }.id
+        app.addShop("tej", 2.0, "l", lidl, "Tejtermékek")
+        app.addShop("sampon", 1.0, "db", null)
+        tapTag("tab:SHOPPING")
+        rule.onNodeWithTag("shopSection:Tejtermékek").assertIsDisplayed()
+        tapTag("shopCheck:tej")
+        rule.onNodeWithTag("shop:tej").assertDoesNotExist()
+        rule.onNodeWithTag("shop:sampon").assertIsDisplayed()
+        // a mai kipipáltak között megvan, ha tévedés volt
+        tapTag("doneToday")
+        rule.onNodeWithTag("shopCheck:tej").assertIsOn()
+        tapTag("doneToday")
+
+        tapTag("shopFull")
+        rule.onNodeWithTag("shopCheck:tej").assertIsOn()
+        rule.onNodeWithTag("shopCheck:sampon").assertIsOff()
+        tapTag("shopCheck:tej")
+        tapTag("shopNeed")
+        rule.onNodeWithTag("shopCheck:tej").assertIsOff()
+        rule.onNodeWithTag("shop:tej").assert(hasText("2 l", substring = true))
+        assertEquals(2, app.store.data.value.liveShopping.size)
+    }
+
+    /** R34: üzletre szűrve csak annak a tételei látszanak; a szűrő fülváltás után is megmarad. */
+    @Test
+    fun shoppingListFiltersByStore() {
+        createHousehold()
+        val ids = app.store.data.value.liveStores.associate { it.name to it.id }
+        app.addShop("tej", 1.0, "l", ids["Lidl"])
+        app.addShop("alma", 1.0, "kg", ids["Piac"])
+        app.addShop("elem", 4.0, "db", null)
+        tapTag("tab:SHOPPING")
+        tapTag("shopStore:Piac")
+        rule.onNodeWithTag("shop:alma").assertIsDisplayed()
+        rule.onNodeWithTag("shop:tej").assertDoesNotExist()
+        rule.onNodeWithTag("shop:elem").assertDoesNotExist()
+        tapTag("tab:TASKS")
+        tapTag("tab:SHOPPING")
+        rule.onNodeWithTag("shop:tej").assertDoesNotExist()
+        tapTag("shopStore:$GENERAL_STORE")
+        rule.onNodeWithTag("shop:elem").assertIsDisplayed()
+        rule.onNodeWithTag("shop:alma").assertDoesNotExist()
+        // a szűrt üzlet törlése után minden látszik
+        tapTag("shopStore:Piac")
+        app.store.edit { deleteStore(ids.getValue("Piac")) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("shop:tej").assertExists()
+    }
+
+    /** R8, R34: beírásra a listán lévő tétel egy érintéssel újra kell, és nem jön létre másodszor. */
+    @Test
+    fun typingOffersKnownItemWithItsRememberedQuantity() {
+        createHousehold()
+        val lidl = app.store.data.value.liveStores.first { it.name == "Lidl" }.id
+        app.addShop("Bio tej", 2.0, "l", lidl)
+        app.setBought(app.store.data.value.liveShopping.single(), true)
+        tapTag("tab:SHOPPING")
+        rule.onNodeWithTag("shopName").performTextInput("tej")
+        tapTag("sugg:Bio tej")
+        fun item() = app.store.data.value.liveShopping.single()
+        assertEquals(listOf(false, 2.0, "l"), listOf(item().bought, item().amount, item().unit))
+        // a beírt mennyiség számít, ha van
+        app.setBought(item(), true)
+        rule.onNodeWithTag("shopName").performTextInput("3 tej")
+        tapTag("sugg:Bio tej")
+        assertEquals(listOf(false, 3.0, "l"), listOf(item().bought, item().amount, item().unit))
+        // teljes név, mennyiség nélkül: a megjegyzett mennyiség marad
+        app.setBought(item(), true)
+        rule.onNodeWithTag("shopName").performTextInput("bio tej")
+        tapTag("addTo:Lidl")
+        assertEquals(listOf(false, 3.0, "l"), listOf(item().bought, item().amount, item().unit))
+    }
+
+    /** R35: táblázat betöltése, és a gombja a Beállításokban. */
+    @Test
+    fun importedSheetAppearsInTheList() {
+        createHousehold()
+        assertEquals(
+            "2 új tétel betöltve (1 venni való), 1 sor név nélkül kimaradt.",
+            app.importShopping("pipa,mennyiség,tétel,üzlet\nTRUE,1 cs,kölesgolyó,Lidl\nFALSE,,kenyér,Pékség\nTRUE,2,,Lidl\n"),
+        )
+        assertEquals("0 új tétel betöltve, 1 már megvolt.", app.importShopping("tétel,üzlet\nKenyér,pékség\n"))
+        tapTag("tab:SHOPPING")
+        rule.onNodeWithTag("storeGroup:Pékség").assertIsDisplayed()
+        rule.onNodeWithTag("shop:kölesgolyó").assertDoesNotExist()
+        tapTag("shopFull")
+        rule.onNodeWithTag("shop:kölesgolyó").assert(hasText("1 csomag", substring = true))
+        tapTag("settings")
+        rule.onNodeWithTag("shopImport").performScrollTo().assertIsDisplayed()
     }
 
     @Test
