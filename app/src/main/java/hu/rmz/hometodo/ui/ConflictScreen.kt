@@ -163,7 +163,7 @@ private fun describe(r: Rec<*>, data: HomeData): Map<String, String> {
             "Név" to r.name,
             "Mennyiség" to r.qtyText.ifBlank { "–" },
             "Üzlet" to (data.store(r.storeId)?.name ?: GENERAL_STORE),
-            "Részleg" to r.section.ifBlank { "–" },
+            "Kategória" to r.category.ifBlank { "–" },
         )
         is Member -> linkedMapOf("Állapot" to state, "Név" to r.name, "Szín" to "#%06X".format(r.color and 0xFFFFFF))
         is Store -> linkedMapOf("Állapot" to state, "Név" to r.name)

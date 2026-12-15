@@ -240,7 +240,7 @@ class AppFlowTest {
         app.addShop("tej", 2.0, "l", lidl, "Tejtermékek")
         app.addShop("sampon", 1.0, "db", null)
         tapTag("tab:SHOPPING")
-        rule.onNodeWithTag("shopSection:Tejtermékek").assertIsDisplayed()
+        rule.onNodeWithTag("shopCategory:Tejtermék").assertIsDisplayed()
         tapTag("shopCheck:tej")
         rule.onNodeWithTag("shop:tej").assertDoesNotExist()
         rule.onNodeWithTag("shop:sampon").assertIsDisplayed()
@@ -283,6 +283,33 @@ class AppFlowTest {
         app.store.edit { deleteStore(ids.getValue("Piac")) }
         rule.waitForIdle()
         rule.onNodeWithTag("shop:tej").assertExists()
+    }
+
+    /** R36: kategória a felvételkor, és kategória szerinti csoportosítás, ami megmarad. */
+    @Test
+    fun shoppingListCanBeGroupedByCategory() {
+        createHousehold()
+        val ids = app.store.data.value.liveStores.associate { it.name to it.id }
+        app.addShop("alma", 1.0, "kg", ids["Piac"], "Gyümölcs")
+        app.addShop("elem", 4.0, "db", null)
+        tapTag("tab:SHOPPING")
+        rule.onNodeWithTag("shopName").performTextInput("banán")
+        rule.onNodeWithTag("newCategory").assertExists()
+        tapTag("category:Gyümölcs")
+        tapTag("addTo:Lidl")
+        assertEquals("Gyümölcs", app.store.data.value.liveShopping.single { it.name == "banán" }.category)
+
+        rule.onNodeWithTag("storeGroup:Lidl").assertExists()
+        tapTag("groupByCategory")
+        rule.onNodeWithTag("storeGroup:Lidl").assertDoesNotExist()
+        // két üzlet gyümölcsei egy csoportban, az üzlet a soron látszik
+        rule.onNodeWithTag("categoryGroup:Gyümölcs").assert(hasAnyDescendant(hasText("2 tétel")))
+        rule.onNodeWithTag("shop:banán").assert(hasText("Lidl", substring = true))
+        rule.onNodeWithTag("shop:alma").assert(hasText("Piac", substring = true))
+        rule.onNodeWithTag("categoryGroup:").assertExists()
+        assertTrue(app.config.value.value.shopByCategory)
+        tapTag("groupByStore")
+        rule.onNodeWithTag("storeGroup:Lidl").assertExists()
     }
 
     /** R8, R34: beírásra a listán lévő tétel egy érintéssel újra kell, és nem jön létre másodszor. */

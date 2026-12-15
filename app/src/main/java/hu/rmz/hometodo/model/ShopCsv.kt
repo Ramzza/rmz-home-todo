@@ -4,7 +4,7 @@ package hu.rmz.hometodo.model
  * Bevásárlólista betöltése táblázatból (R35), pl. egy Google Táblázat CSV exportjából.
  *
  * Az első sor a fejléc; az oszlopok sorrendje tetszőleges, csak a „tétel” kötelező:
- * `pipa, mennyiség, mértékegység, tétel, részleg, üzlet`. A pipa IGAZ/TRUE, ha megvan; pipa nélkül venni kell.
+ * `pipa, mennyiség, mértékegység, tétel, kategória, üzlet`. A pipa IGAZ/TRUE, ha megvan; pipa nélkül venni kell.
  */
 object ShopCsv {
     /**
@@ -14,7 +14,7 @@ object ShopCsv {
     data class Row(
         val name: String,
         val store: String = "",
-        val section: String = "",
+        val category: String = "",
         val needed: Boolean = true,
         val amount: Double? = null,
         val unit: String = "",
@@ -29,7 +29,7 @@ object ShopCsv {
         QTY("mennyiseg"),
         UNIT("mertekegyseg", "egyseg"),
         NAME("tetel", "nev", "termek"),
-        SECTION("reszleg", "kategoria"),
+        CATEGORY("kategoria", "reszleg"),
         STORE("uzlet", "bolt"),
     }
 
@@ -45,7 +45,7 @@ object ShopCsv {
         val titles = records.firstOrNull().orEmpty().map { Search.fold(it) }
         val cols = Col.entries.associateWith { c -> titles.indexOfFirst { it in c.names } }
         require(cols.getValue(Col.NAME) >= 0) {
-            "A CSV első sorában legyen „tétel” oszlop (pipa, mennyiség, mértékegység, tétel, részleg, üzlet)."
+            "A CSV első sorában legyen „tétel” oszlop (pipa, mennyiség, mértékegység, tétel, kategória, üzlet)."
         }
         val rows = ArrayList<Row>()
         var skipped = 0
@@ -57,9 +57,8 @@ object ShopCsv {
                 continue
             }
             val (amount, unit, qty) = quantity(cell(Col.QTY), cell(Col.UNIT))
-            val section = cell(Col.SECTION)
             rows += Row(
-                name, cell(Col.STORE), ShopSections.firstOrNull { shopNameKey(it) == shopNameKey(section) } ?: section,
+                name, cell(Col.STORE), shopCategory(cell(Col.CATEGORY)),
                 needed = cell(Col.DONE).lowercase() !in ticked, amount = amount, unit = unit, qty = qty,
             )
         }

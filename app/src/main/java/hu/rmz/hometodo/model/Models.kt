@@ -209,10 +209,21 @@ const val DEFAULT_UNIT = "db"
 /** Az üzlet nélküli tételek csoportja (R22). */
 const val GENERAL_STORE = "Általános"
 
-/** Az üzleten belüli részlegek, a lista sorrendjében (R34). Más név is megadható, az a végére kerül. */
-val ShopSections = listOf(
-    "Kenyérféle", "Zöldségek", "Gyümölcs", "Húsféle", "Üveges", "Friss tészta", "Édesség", "Tejtermékek", "Fagyasztott", "Tartós élelmiszer", "Háztartás",
+/** A tételek alap kategóriái, a lista sorrendjében (R36). Saját név is megadható, az a végére kerül. */
+val ShopCategories = listOf(
+    "Zöldség", "Gyümölcs", "Kenyérféle", "Tejtermék", "Felvágott", "Húsféle", "Friss tészta", "Fagyasztó", "Kamra", "Édesség", "Háztartás/tisztálkodás",
 )
+
+/** Az 1.5.0 részlegnevei, amelyeknek azóta más a nevük; a már tárolt tételeknél is az új név látszik. */
+private val renamedCategories = mapOf(
+    "zöldségek" to "Zöldség", "tejtermékek" to "Tejtermék", "fagyasztott" to "Fagyasztó", "tartós élelmiszer" to "Kamra", "háztartás" to "Háztartás/tisztálkodás",
+)
+
+/** Egységes kategórianév: az alap kategóriák kis- és nagybetűtől függetlenül; a saját név változatlan; üres = nincs. */
+fun shopCategory(name: String): String {
+    val key = shopNameKey(name)
+    return renamedCategories[key] ?: ShopCategories.firstOrNull { shopNameKey(it) == key } ?: name.trim().replace(Regex("\\s+"), " ")
+}
 
 /** Két tétel ugyanaz, ha a nevük kis- és nagybetűtől és szóközöktől eltekintve egyezik. */
 fun shopNameKey(name: String): String = name.trim().replace(Regex("\\s+"), " ").lowercase()
@@ -240,7 +251,7 @@ data class ShopItem(
     val unit: String = "",
     /** null = Általános (R22). */
     val storeId: String? = null,
-    /** Részleg az üzleten belül (R34), pl. „Zöldségek”; üres = nincs megadva. */
+    /** A kategória tárolt neve (R36), üres = nincs megadva. Megjelenítéshez: [category]. */
     val section: String = "",
     override val stamp: Stamp = Stamp.ZERO,
     override val deleted: Boolean = false,
@@ -250,6 +261,8 @@ data class ShopItem(
 ) : Rec<ShopItem> {
     override fun meta(stamp: Stamp, vv: Map<String, Long>, alt: ShopItem?, res: Boolean) = copy(stamp = stamp, vv = vv, alt = alt, res = res)
     override fun content(): Any = copy(stamp = Stamp.ZERO, vv = emptyMap(), alt = null, res = false, boughtBy = null, boughtAt = 0, addedBy = null)
+
+    val category: String get() = shopCategory(section)
 
     /** Megjeleníthető mennyiség: „2 kg”, „1,5 l”; régi tételnél a szöveges mennyiség. */
     val qtyText: String get() = amount?.let { Hu.amount(it, unit.ifBlank { DEFAULT_UNIT }) } ?: qty
@@ -284,9 +297,9 @@ data class HomeData(
         get() = liveShopping.groupBy { shopKey(it) }.values
             .flatMap { same -> same.filter { !it.bought }.ifEmpty { listOf(same.maxBy { it.stamp }) } }
 
-    /** A választható részlegek: az alapértelmezettek, majd a listán használt egyéb nevek ABC-ben. */
-    val shopSections: List<String>
-        get() = ShopSections + liveShopping.map { it.section }.filter { it.isNotBlank() && it !in ShopSections }.distinct().sortedBy { it.lowercase() }
+    /** A választható kategóriák (R36): az alap kategóriák, majd a listán használt saját nevek ABC-ben. */
+    val shopCategories: List<String>
+        get() = ShopCategories + liveShopping.map { it.category }.filter { it.isNotBlank() && it !in ShopCategories }.distinct().sortedBy { it.lowercase() }
 
     /**
      * A Bevásárlás feladathoz tartozó nyitott tételek (R9): ha a feladathoz üzlet tartozik, csak annak a tételei,

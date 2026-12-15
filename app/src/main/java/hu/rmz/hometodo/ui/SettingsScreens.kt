@@ -125,7 +125,7 @@ fun SettingsScreen(app: AppState, data: HomeData, onExport: () -> Unit, onImport
                 Small("Ha egy tételnél nem választasz üzletet, az „$GENERAL_STORE” csoportba kerül.")
             }
             Section("Bevásárlólista betöltése táblázatból") {
-                Small("CSV fájl, pl. egy Google Táblázatból (Fájl → Letöltés → CSV). Az első sor a fejléc: pipa, mennyiség, mértékegység, tétel, részleg, üzlet; csak a „tétel” kötelező. A már meglévő tételek nem változnak. Elég az egyik telefonon betölteni, a másikra szinkronizálódik.")
+                Small("CSV fájl, pl. egy Google Táblázatból (Fájl → Letöltés → CSV). Az első sor a fejléc: pipa, mennyiség, mértékegység, tétel, kategória, üzlet; csak a „tétel” kötelező. A már meglévő tételek nem változnak. Elég az egyik telefonon betölteni, a másikra szinkronizálódik.")
                 OutlinedButton(onClick = onShopImport, modifier = Modifier.testTag("shopImport")) { Text("CSV betöltése") }
             }
             Section("Szinkron a telefonok között") {

@@ -191,6 +191,10 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
     }
 
     // --- Bevásárlás (R8, R21, R22, R34, R35) ---
+    /** A már használt saját kategória írásmódja marad („kisállat” → „Kisállat”). */
+    private fun categoryName(name: String): String =
+        shopCategory(name).let { n -> data.shopCategories.firstOrNull { shopNameKey(it) == shopNameKey(n) } ?: n }
+
     /** Az állandó lista ilyen nevű tétele az üzletben (null = Általános), vagy null, ha még nincs. */
     private fun knownShop(name: String, storeId: String?): ShopItem? {
         val key = storeId to shopNameKey(name)
@@ -202,7 +206,7 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
      * annak a mennyisége frissül, és ha ki volt pipálva, újra venni kell (R34).
      * @return a tétel azonosítója, vagy null, ha a név üres vagy a mennyiség nem pozitív.
      */
-    fun addShop(name: String, amount: Double, unit: String = DEFAULT_UNIT, storeId: String? = null, byId: String? = null, section: String = ""): String? {
+    fun addShop(name: String, amount: Double, unit: String = DEFAULT_UNIT, storeId: String? = null, byId: String? = null, category: String = ""): String? {
         val n = name.trim().replace(Regex("\\s+"), " ")
         if (n.isEmpty() || !(amount > 0) || amount.isInfinite()) return null
         val u = unit.trim().ifEmpty { DEFAULT_UNIT }
@@ -210,14 +214,14 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
         val known = knownShop(n, sid)
         if (known != null) {
             val next = known.copy(
-                amount = amount, unit = u, qty = Hu.amount(amount, u), section = section.trim().ifEmpty { known.section },
+                amount = amount, unit = u, qty = Hu.amount(amount, u), section = categoryName(category).ifEmpty { known.section },
                 bought = false, boughtBy = null, boughtAt = 0, addedBy = if (known.bought) byId else known.addedBy,
             )
             if (next != known) put(next)
             return known.id
         }
         val id = newId()
-        put(ShopItem(id, n, Hu.amount(amount, u), addedBy = byId, amount = amount, unit = u, storeId = sid, section = section.trim()))
+        put(ShopItem(id, n, Hu.amount(amount, u), addedBy = byId, amount = amount, unit = u, storeId = sid, section = categoryName(category)))
         return id
     }
 
@@ -243,12 +247,12 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
     }
 
     /** @param amount null csak akkor lehet, ha a tételnek eddig sem volt szám szerinti mennyisége (importált tétel, R35). */
-    fun updateShop(id: String, name: String, amount: Double?, unit: String, storeId: String?, section: String? = null) {
+    fun updateShop(id: String, name: String, amount: Double?, unit: String, storeId: String?, category: String? = null) {
         val i = data.shopping[id] ?: return
         if (name.isBlank() || (if (amount == null) i.amount != null else !(amount > 0))) return
         val u = unit.trim().ifEmpty { DEFAULT_UNIT }
         val q = if (amount == null) i else i.copy(amount = amount, unit = u, qty = Hu.amount(amount, u))
-        put(q.copy(name = name.trim(), storeId = storeId?.takeIf { data.store(it) != null }, section = section?.trim() ?: i.section))
+        put(q.copy(name = name.trim(), storeId = storeId?.takeIf { data.store(it) != null }, section = category?.let(::categoryName) ?: i.section))
     }
 
     fun moveShop(id: String, storeId: String?) {
@@ -278,7 +282,7 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
             val id = importId("shop", storeKey, shopNameKey(r.name))
             // Élő azonosító más néven: a korábban betöltött tételt azóta átnevezték vagy áthelyezték.
             if (!known.add(sid to shopNameKey(r.name)) || data.shopping[id]?.deleted == false) continue
-            put(ShopItem(id, r.name, r.qty, bought = !r.needed, amount = r.amount, unit = r.unit, storeId = sid, section = r.section))
+            put(ShopItem(id, r.name, r.qty, bought = !r.needed, amount = r.amount, unit = r.unit, storeId = sid, section = categoryName(r.category)))
             added++
             if (r.needed) needed++
         }

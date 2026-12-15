@@ -58,6 +58,7 @@ import hu.rmz.hometodo.model.Planner
 import hu.rmz.hometodo.model.Search
 import hu.rmz.hometodo.model.ShopItem
 import hu.rmz.hometodo.model.ShopUnits
+import hu.rmz.hometodo.model.shopCategory
 import hu.rmz.hometodo.model.shopSuggestions
 
 fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
@@ -66,7 +67,7 @@ fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHO
 const val DEFAULT_AMOUNT = "1"
 
 /**
- * Állandó bevásárlólista (R8, R9, R21, R22, R34). Alapból csak a venni való (pipa nélküli) tételek látszanak;
+ * Állandó bevásárlólista (R8, R9, R21, R22, R34, R36). Alapból csak a venni való (pipa nélküli) tételek látszanak;
  * kipipálva eltűnnek innen, de a teljes listán megmaradnak, és a pipa kivételével újra venni kell őket.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -76,13 +77,13 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
     /** A mennyiség alapból 1 db (R21). */
     var amount by rememberSaveable { mutableStateOf(DEFAULT_AMOUNT) }
     var unit by rememberSaveable { mutableStateOf(DEFAULT_UNIT) }
-    var section by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<ShopItem?>(null) }
     var newStore by remember { mutableStateOf(false) }
     var showDone by rememberSaveable { mutableStateOf(false) }
     val all = remember(data) { data.shopList }
-    val sections = remember(data) { data.shopSections }
+    val categories = remember(data) { data.shopCategories }
     val stores = data.liveStores
     fun storeOf(i: ShopItem) = data.store(i.storeId)?.id
     // Ha a szűrt üzletet azóta törölték, minden üzlet látszik.
@@ -93,7 +94,7 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
     val suggestions = remember(data, name) { data.shopSuggestions(Hu.parseShop(name).second) }
     val next = Planner.nextShopping(data, app.today)
 
-    fun clearInput() { name = ""; amount = DEFAULT_AMOUNT; unit = DEFAULT_UNIT; section = "" }
+    fun clearInput() { name = ""; amount = DEFAULT_AMOUNT; unit = DEFAULT_UNIT; category = "" }
 
     /** A mennyiség mezőhöz nem nyúltak. */
     fun untouched() = amount.isBlank() || (amount == DEFAULT_AMOUNT && unit == DEFAULT_UNIT)
@@ -123,8 +124,8 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
             else -> null
         }
         if (error != null) return
-        val known = untouched() && !useParsed && section.isEmpty() && app.needShop(n, storeId)
-        if (!known) app.addShop(n, a!!, u, storeId, section)
+        val known = untouched() && !useParsed && category.isEmpty() && app.needShop(n, storeId)
+        if (!known) app.addShop(n, a!!, u, storeId, category)
         clearInput()
     }
 
@@ -196,7 +197,10 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
                         FilterChip(selected = unit == u, onClick = { unit = u }, label = { Text(u) }, modifier = Modifier.testTag("unit:$u"))
                     }
                 }
-                SectionChips(sections, section) { section = it }
+                Text("Kategória (nem kötelező)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CategoryChips(categories, category) { category = it }
+                }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("shopError")) }
                 Text("Hová kerüljön? Egy érintés, és felkerül a listára:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -234,6 +238,11 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
                         }
                     }
                 }
+                if (all.isNotEmpty()) Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Csoportosítás:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FilterChip(selected = !app.shopByCategory, onClick = { app.groupShopByCategory(false) }, label = { Text("Üzlet") }, modifier = Modifier.testTag("groupByStore"))
+                    FilterChip(selected = app.shopByCategory, onClick = { app.groupShopByCategory(true) }, label = { Text("Kategória") }, modifier = Modifier.testTag("groupByCategory"))
+                }
                 if (app.shopFull && all.isNotEmpty()) EmptyHint("Vedd ki a pipát annál, amit venni kell.")
             }
         }
@@ -247,23 +256,32 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
                 },
             )
         }
-        // Üzletenként (a végén az Általános), azon belül részlegenként csoportosítva.
-        val groups = stores.map { it.id to it.name } + listOf<Pair<String?, String>>(null to GENERAL_STORE)
-        for ((sid, sname) in groups) {
-            val list = visible.filter { storeOf(it) == sid }
-            if (list.isEmpty()) continue
-            val count = if (app.shopFull) "${list.count { !it.bought }} kell / ${list.size} tétel" else "${list.size} tétel"
-            item(key = "h-store:$sid") { SectionTitle("🏬 $sname", count, Modifier.testTag("storeGroup:$sname")) }
-            val bySection = list.groupBy { it.section }
-            for (sec in sections + "") {
-                val rows = bySection[sec]?.sortedBy { it.name.lowercase() } ?: continue
-                if (sec.isNotEmpty() || bySection.size > 1) item(key = "h-sec:$sid:$sec") {
-                    Text(
-                        sec.ifEmpty { "Egyéb" }, Modifier.padding(start = 16.dp, top = 8.dp).testTag("shopSection:$sec"),
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        fun count(list: List<ShopItem>) = if (app.shopFull) "${list.count { !it.bought }} kell / ${list.size} tétel" else "${list.size} tétel"
+        val byCategory = visible.groupBy { it.category }
+        if (app.shopByCategory) {
+            // Kategóriánként, üzlettől függetlenül (R36); a kategória nélküliek a végén.
+            for (c in categories + "") {
+                val rows = byCategory[c]?.sortedBy { it.name.lowercase() } ?: continue
+                item(key = "h-cat:$c") { SectionTitle(c.ifEmpty { NO_CATEGORY }, count(rows), Modifier.testTag("categoryGroup:$c")) }
+                items(rows, key = { it.id }) { ShopRow(app, it, data, onEdit = { editing = it }, showStore = filter == null) }
+            }
+        } else {
+            // Üzletenként (a végén az Általános), azon belül kategóriánként.
+            for ((sid, sname) in stores.map { it.id to it.name } + listOf<Pair<String?, String>>(null to GENERAL_STORE)) {
+                val list = visible.filter { storeOf(it) == sid }
+                if (list.isEmpty()) continue
+                item(key = "h-store:$sid") { SectionTitle("🏬 $sname", count(list), Modifier.testTag("storeGroup:$sname")) }
+                val inStore = list.groupBy { it.category }
+                for (c in categories + "") {
+                    val rows = inStore[c]?.sortedBy { it.name.lowercase() } ?: continue
+                    if (c.isNotEmpty() || inStore.size > 1) item(key = "h-sub:$sid:$c") {
+                        Text(
+                            c.ifEmpty { NO_CATEGORY }, Modifier.padding(start = 16.dp, top = 8.dp).testTag("shopCategory:$c"),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    items(rows, key = { it.id }) { ShopRow(app, it, data, onEdit = { editing = it }) }
                 }
-                items(rows, key = { it.id }) { ShopRow(app, it, data, onEdit = { editing = it }) }
             }
         }
         // Tévedésből kipipált tétel visszahozásához; alapból összecsukva.
@@ -282,19 +300,23 @@ fun ShoppingScreen(app: AppState, data: HomeData, contentPadding: PaddingValues)
     if (newStore) StoreNameDialog("Új üzlet", "", onDone = { newStore = false }) { n -> app.store.edit { addStore(n) } }
 }
 
-/** Részlegválasztó (R34): üres = nincs megadva; a kiválasztott újabb érintésre törlődik. */
+/** A kategória nélküli tételek csoportja. */
+private const val NO_CATEGORY = "Nincs kategória"
+
+/** Kategóriaválasztó (R36): üres = nincs megadva; a kiválasztott újabb érintésre törlődik. Saját kategória is felvehető. */
 @Composable
-private fun SectionChips(sections: List<String>, selected: String, onSelect: (String) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (s in sections) {
-            FilterChip(selected = s == selected, onClick = { onSelect(if (s == selected) "" else s) }, label = { Text(s) }, modifier = Modifier.testTag("section:$s"))
-        }
+private fun CategoryChips(categories: List<String>, selected: String, onSelect: (String) -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    for (c in categories + listOfNotNull(selected.takeIf { it.isNotEmpty() && it !in categories })) {
+        FilterChip(selected = c == selected, onClick = { onSelect(if (c == selected) "" else c) }, label = { Text(c) }, modifier = Modifier.testTag("category:$c"))
     }
+    AssistChip(onClick = { adding = true }, label = { Text("+ Új kategória") }, modifier = Modifier.testTag("newCategory"))
+    if (adding) NameDialog("Új kategória", "Kategória neve", "", onDone = { adding = false }) { onSelect(shopCategory(it)) }
 }
 
 /** Egy tétel sora: a pipa jelentése „megvan”; a sorra koppintva szerkeszthető. */
 @Composable
-private fun ShopRow(app: AppState, item: ShopItem, data: HomeData, onEdit: () -> Unit, strike: Boolean = false) {
+private fun ShopRow(app: AppState, item: ShopItem, data: HomeData, onEdit: () -> Unit, strike: Boolean = false, showStore: Boolean = false) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(start = 4.dp, end = 16.dp).testTag("shop:${item.name}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -309,6 +331,7 @@ private fun ShopRow(app: AppState, item: ShopItem, data: HomeData, onEdit: () ->
             )
             val meta = listOfNotNull(
                 item.qtyText.takeIf { it.isNotBlank() },
+                if (showStore) data.store(item.storeId)?.name ?: GENERAL_STORE else null,
                 if (item.bought) data.member(item.boughtBy)?.let { "megvette: ${it.name}" } else data.member(item.addedBy)?.let { "felírta: ${it.name}" },
             ).joinToString(" · ")
             if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -316,7 +339,8 @@ private fun ShopRow(app: AppState, item: ShopItem, data: HomeData, onEdit: () ->
     }
 }
 
-/** Tétel szerkesztése: név, mennyiség (csak importált tételnél maradhat üres), mértékegység, üzlet, részleg. */
+/** Tétel szerkesztése: név, mennyiség (csak importált tételnél maradhat üres), mértékegység, üzlet, kategória. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ShopItemDialog(app: AppState, data: HomeData, item: ShopItem, onDone: () -> Unit) {
     val legacy = remember(item.id) { if (item.amount == null) Hu.parseShopInput("${item.qty} x") else null }
@@ -324,7 +348,7 @@ private fun ShopItemDialog(app: AppState, data: HomeData, item: ShopItem, onDone
     var amount by remember(item.id) { mutableStateOf((item.amount ?: legacy?.second)?.let { Hu.amount(it, "") } ?: "") }
     var unit by remember(item.id) { mutableStateOf(item.unit.ifBlank { legacy?.third ?: DEFAULT_UNIT }) }
     var storeId by remember(item.id) { mutableStateOf(data.store(item.storeId)?.id) }
-    var section by remember(item.id) { mutableStateOf(item.section) }
+    var category by remember(item.id) { mutableStateOf(item.category) }
     val a = Hu.parseAmount(amount)
     val amountOk = a != null || (amount.isBlank() && item.amount == null)
     AlertDialog(
@@ -345,13 +369,13 @@ private fun ShopItemDialog(app: AppState, data: HomeData, item: ShopItem, onDone
                     data.liveStores.forEach { s -> FilterChip(selected = storeId == s.id, onClick = { storeId = s.id }, label = { Text(s.name) }) }
                     FilterChip(selected = storeId == null, onClick = { storeId = null }, label = { Text(GENERAL_STORE) })
                 }
-                Text("Részleg", style = MaterialTheme.typography.labelMedium)
-                SectionChips(data.shopSections, section) { section = it }
+                Text("Kategória", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { CategoryChips(data.shopCategories, category) { category = it } }
             }
         },
         confirmButton = {
             TextButton(enabled = name.isNotBlank() && amountOk, onClick = {
-                app.store.edit { updateShop(item.id, name, a, unit, storeId, section) }
+                app.store.edit { updateShop(item.id, name, a, unit, storeId, category) }
                 onDone()
             }) { Text("Mentés") }
         },
@@ -362,14 +386,18 @@ private fun ShopItemDialog(app: AppState, data: HomeData, item: ShopItem, onDone
 }
 
 @Composable
-fun StoreNameDialog(title: String, initial: String, onDone: () -> Unit, onDelete: (() -> Unit)? = null, onSave: (String) -> Unit) {
+fun StoreNameDialog(title: String, initial: String, onDone: () -> Unit, onDelete: (() -> Unit)? = null, onSave: (String) -> Unit) =
+    NameDialog(title, "Üzlet neve", initial, onDone, onDelete, onSave)
+
+@Composable
+private fun NameDialog(title: String, label: String, initial: String, onDone: () -> Unit, onDelete: (() -> Unit)? = null, onSave: (String) -> Unit) {
     var name by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDone,
         title = { Text(title) },
         text = {
             OutlinedTextField(
-                name, { name = it }, label = { Text("Üzlet neve") }, singleLine = true, modifier = Modifier.testTag("storeName"),
+                name, { name = it }, label = { Text(label) }, singleLine = true, modifier = Modifier.testTag("storeName"),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
             )
         },

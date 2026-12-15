@@ -27,7 +27,7 @@ class PermanentListTest {
         assertTrue(s.data.value.openShopItems(LIDL).isEmpty())
         s.edit { addShop(" bio  TEJ", 3.0, "l", LIDL, "bela") }
         val i = s.only()
-        assertEquals(listOf(id, "Bio tej", 3.0, false, 0L, "bela", "Tejtermékek"), listOf(i.id, i.name, i.amount, i.bought, i.boughtAt, i.addedBy, i.section))
+        assertEquals(listOf(id, "Bio tej", 3.0, false, 0L, "bela", "Tejtermék"), listOf(i.id, i.name, i.amount, i.bought, i.boughtAt, i.addedBy, i.section))
         // más üzletben külön tétel
         s.edit { addShop("bio tej", 1.0, "l", null) }
         assertEquals(2, s.data.value.liveShopping.size)
@@ -67,19 +67,40 @@ class PermanentListTest {
         s.edit { put(ShopItem("k", "krumpli", qty = "kis adag")); addShop("liszt", 1.0, "kg") }
         s.edit { updateShop("k", "burgonya", null, "db", LIDL, "Zöldségek") }
         val k = s.data.value.shopping["k"]!!
-        assertEquals(listOf("burgonya", "kis adag", LIDL, "Zöldségek"), listOf(k.name, k.qtyText, k.storeId, k.section))
+        assertEquals(listOf("burgonya", "kis adag", LIDL, "Zöldség"), listOf(k.name, k.qtyText, k.storeId, k.section))
         val liszt = s.data.value.liveShopping.single { it.name == "liszt" }
         s.edit { updateShop(liszt.id, "liszt", null, "kg", null) }
         assertEquals(liszt, s.data.value.shopping[liszt.id])
         s.edit { updateShop("k", "burgonya", 2.0, "kg", LIDL) }
-        assertEquals("2 kg" to "Zöldségek", s.data.value.shopping["k"]!!.let { it.qtyText to it.section })
+        assertEquals("2 kg" to "Zöldség", s.data.value.shopping["k"]!!.let { it.qtyText to it.section })
     }
 
+    /** R36: a kért alap kategóriák, majd a sajátok; ugyanaz a név más írásmóddal nem lesz külön kategória. */
     @Test
-    fun customSectionsFollowTheBuiltInOnes() {
+    fun categoriesAreBuiltInPlusOwn() {
         val s = store("A")
-        s.edit { addShop("táp", 1.0, section = "Kisállat"); addShop("tej", 1.0, section = "Tejtermékek") }
-        assertEquals(ShopSections + "Kisállat", s.data.value.shopSections)
+        for (c in listOf("Zöldség", "Gyümölcs", "Felvágott", "Fagyasztó", "Kamra", "Háztartás/tisztálkodás", "Édesség")) assertTrue(c, c in s.data.value.shopCategories)
+        s.edit {
+            addShop("táp", 1.0, category = "Kisállat")
+            addShop("alom", 1.0, category = " kisállat ")
+            addShop("sonka", 1.0, category = "FELVÁGOTT")
+        }
+        assertEquals(ShopCategories + "Kisállat", s.data.value.shopCategories)
+        assertEquals(listOf("Kisállat", "Kisállat", "Felvágott"), listOf("táp", "alom", "sonka").map { n -> s.data.value.liveShopping.single { it.name == n }.category })
+        // a kategória le is vehető
+        val ham = s.data.value.liveShopping.single { it.name == "sonka" }
+        s.edit { updateShop(ham.id, "sonka", 1.0, "db", null, "") }
+        assertEquals("", s.data.value.shopping[ham.id]!!.category)
+    }
+
+    /** Az 1.5.0-ban már betöltött tételek részlege az új kategórianéven látszik. */
+    @Test
+    fun oldSectionNamesShowAsTheNewCategories() {
+        val old = listOf("Zöldségek", "Tejtermékek", "Fagyasztott", "Tartós élelmiszer", "Háztartás", "Üveges")
+        assertEquals(
+            listOf("Zöldség", "Tejtermék", "Fagyasztó", "Kamra", "Háztartás/tisztálkodás", "Üveges"),
+            old.map { ShopItem("x", "x", section = it).category },
+        )
     }
 }
 
@@ -88,7 +109,7 @@ class ShopCsvTest {
     @Test
     fun parsesSheetExport() {
         val p = ShopCsv.parse(
-            "﻿pipa,mennyiség ,mértékegység ,Tétel,részleg,üzlet\r\n" +
+            "﻿pipa,mennyiség ,mértékegység ,Tétel,kategória,üzlet\r\n" +
                 "TRUE,1 köt.,,petrezselyem zöld ,ZÖLDSÉGEK,Lidl\r\n" +
                 "FALSE,2,cs,\"liszt, \"\"00\"\"-ás\",,Lidl\r\n" +
                 ",kis adag,,tejföl,Kisállat,\r\n" +
@@ -102,7 +123,7 @@ class ShopCsvTest {
         assertEquals(1, p.skipped)
         assertEquals(
             listOf(
-                ShopCsv.Row("petrezselyem zöld", "Lidl", "Zöldségek", false, 1.0, "kötés", "1 kötés"),
+                ShopCsv.Row("petrezselyem zöld", "Lidl", "Zöldség", false, 1.0, "kötés", "1 kötés"),
                 ShopCsv.Row("liszt, \"00\"-ás", "Lidl", "", true, 2.0, "csomag", "2 csomag"),
                 ShopCsv.Row("tejföl", "", "Kisállat", true, null, "", "kis adag"),
                 ShopCsv.Row("nyúlhús", needed = false),
@@ -178,11 +199,11 @@ class ShopCsvTest {
         assertTrue(a.data.value.conflicts().isEmpty())
     }
 
-    /** R23: a régi adatban nincs részleg. */
+    /** R23: a régi adatban nincs kategória. */
     @Test
-    fun oldDataHasNoSection() {
+    fun oldDataHasNoCategory() {
         val d = Backup.decode("""{"shopping":{"s":{"id":"s","name":"alma","qty":"2 kg","stamp":{"t":8,"d":"X"}}}}""").data
-        assertEquals("", d.shopping["s"]!!.section)
+        assertEquals("", d.shopping["s"]!!.category)
         assertNull(d.shopping["s"]!!.storeId)
     }
 }

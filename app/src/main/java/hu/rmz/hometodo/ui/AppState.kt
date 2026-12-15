@@ -122,6 +122,14 @@ class AppState(
         config.update { it.copy(compact = on) }
     }
 
+    /** A bevásárlólista kategória vagy üzlet szerint csoportosít (R36), ezen a telefonon megjegyezve. */
+    var shopByCategory by mutableStateOf(config.value.value.shopByCategory)
+        private set
+    fun groupShopByCategory(on: Boolean) {
+        shopByCategory = on
+        config.update { it.copy(shopByCategory = on) }
+    }
+
     /** Az alkalom friss állapota a jelenlegi adatokból. */
     fun refresh(o: Occ, data: HomeData): Occ? {
         val t = data.tasks[o.task.id]?.takeIf { !it.deleted } ?: return null
@@ -157,9 +165,9 @@ class AppState(
     fun setBalanceWeeks(weeks: Int) = config.update { it.copy(balanceWeeks = weeks.coerceIn(0, 52)) }
 
     /** Bevásárlólista tétel kötelező mennyiséggel és választott üzlettel (R21, R22). */
-    fun addShop(name: String, amount: Double, unit: String, storeId: String?, section: String = ""): Boolean {
+    fun addShop(name: String, amount: Double, unit: String, storeId: String?, category: String = ""): Boolean {
         var id: String? = null
-        store.edit { id = addShop(name, amount, unit, storeId, me, section) }
+        store.edit { id = addShop(name, amount, unit, storeId, me, category) }
         return id != null
     }
 
