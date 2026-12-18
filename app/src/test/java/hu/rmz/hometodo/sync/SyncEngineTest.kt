@@ -100,12 +100,13 @@ class SyncEngineTest {
         val a = Phone("A", hh); val b = Phone("B", hh)
         a.store.edit { addMember("Anna", 1, id = "a"); addShop("tej", 1.0, byId = "a") }
         b.store.edit { addMember("Béla", 2, id = "b"); addShop("kenyér", 1.0, byId = "b") }
-        var serverSaw: PeerInfo? = null
-        a.engine.onPeerSynced = { peer, _, _ -> serverSaw = peer }
+        // a szerver a válasz elküldése után hívja a visszajelzést -> megvárjuk (különben versenyhelyzet)
+        val serverSaw = CompletableFuture<PeerInfo>()
+        a.engine.onPeerSynced = { peer, _, _ -> serverSaw.complete(peer) }
         val port = serve(a)
         val peer = b.engine.syncWith(localhost, port)
         assertEquals(PeerInfo("A", "tel-A"), peer)
-        assertEquals(PeerInfo("B", "tel-B"), serverSaw)
+        assertEquals(PeerInfo("B", "tel-B"), serverSaw.get(5, TimeUnit.SECONDS))
         assertEquals(a.store.data.value, b.store.data.value)
         assertEquals(setOf("tej", "kenyér"), a.store.data.value.liveShopping.map { it.name }.toSet())
         // ismételt szinkron: idempotens
