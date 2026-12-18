@@ -8,6 +8,9 @@ enum class RecKind(val label: String) {
     ASSIGNMENT("Átosztás"),
     COMPLETION("Elvégzés"),
     STORE("Üzlet"),
+    RECIPE("Recept"),
+    INVENTORY("Leltár"),
+    MENU("Menü"),
 }
 
 /** Egy feloldatlan ütközés (R19): a jelenleg érvényes és a másik telefonon készült verzió. */
@@ -25,5 +28,8 @@ fun HomeData.conflicts(): List<Conflict> {
     scan(RecKind.ASSIGNMENT, assignments)
     scan(RecKind.COMPLETION, completions)
     scan(RecKind.STORE, stores)
+    scan(RecKind.RECIPE, recipes)
+    scan(RecKind.INVENTORY, inventory)
+    scan(RecKind.MENU, menu)
     return out.sortedByDescending { maxOf(it.current.stamp, it.other.stamp) }
 }

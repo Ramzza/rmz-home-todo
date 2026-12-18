@@ -277,7 +277,7 @@ fun OccSheet(app: AppState, data: HomeData) {
             )
             if (o.task.notes.isNotBlank()) Text(o.task.notes, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
             o.task.carriedFrom?.takeIf { o.task.repeat.type == RepeatType.ONCE }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let {
-                Text("Eredeti határidő: ${Hu.short(it)} (nem készült el, ezért áthozva)", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text("Eredeti határidő: ${Hu.short(it)} (áthelyezve)", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             if (o.task.category == Category.SHOPPING) {
                 // A feladat üzletének nyitott tételei (R9).

@@ -187,14 +187,27 @@ class TaskSortTest {
     }
 }
 
-/** R26: új kategóriák; a régi verzió az ismeretlen kategóriát házimunkának olvassa. */
+/** R26: három választható kategória; a régi verzió az ismeretlen kategóriát házimunkának olvassa. */
 class CategoryTest {
     @Test
-    fun newCategoriesExistAndChoresHaveBroom() {
-        assertEquals("🎓", Category.DOCTORAL.emoji)
-        assertEquals("Doktori", Category.DOCTORAL.label)
-        assertEquals("Altatás alatt", Category.BEDTIME.label)
+    fun onlyShoppingChoreAndTodoAreSelectableTodoIsDefault() {
+        assertEquals(listOf(Category.SHOPPING, Category.CHORE, Category.OTHER), Category.selectable)
+        assertEquals(Category.OTHER, Category.DEFAULT)
+        assertEquals("Teendő", Category.OTHER.label)
+        assertEquals("📋", Category.OTHER.emoji)
         assertEquals("🧹", Category.CHORE.emoji)
+        assertEquals("Házimunka", Category.CHORE.label)
+    }
+
+    @Test
+    fun formerCategoriesShowAsTodo() {
+        for (c in listOf(Category.GOAL, Category.DOCTORAL, Category.BEDTIME, Category.OTHER)) {
+            assertEquals(Category.OTHER, c.shown)
+            assertEquals("Teendő", c.label)
+        }
+        assertEquals(Category.CHORE, Category.CHORE.shown)
+        assertEquals(Category.SHOPPING, Category.SHOPPING.shown)
+        assertTrue(Search.matches("teendo", TaskDef("t", "x", Category.DOCTORAL, repeat = Repeat(RepeatType.ANYTIME, "2026-12-01"))))
     }
 
     @Test

@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,7 +36,13 @@ import hu.rmz.hometodo.model.HomeData
 import hu.rmz.hometodo.model.Hu
 import hu.rmz.hometodo.model.Occ
 import hu.rmz.hometodo.model.OccKind
+import hu.rmz.hometodo.model.PlanMove
 import hu.rmz.hometodo.model.Planner
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
 import hu.rmz.hometodo.model.monday
 
 private fun LazyListScope.occSection(
@@ -92,6 +99,9 @@ fun TodayScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
             }
         }
         item(key = "load") { LoadCard(if (isToday) "Mai teendők" else "Teendők: $dayTitle", Planner.summarize(plan.forSummary, members), data) }
+        if (day >= today) item(key = "autoplan") {
+            AutoPlanButton("Nap tervezése", app, Modifier.testTag("autoPlanDay")) { app.planDays(day, day) }
+        }
         item(key = "who") { WhoFilter(app, members) }
         noMatch(app, plan.all)
         occSection(app, data, "Lejárt", plan.overdue, showDate = true)
@@ -136,6 +146,9 @@ fun WeekScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
                 toast(ctx, if (n == 0) "Nincs elosztható teendő" else "$n alkalom kiosztva")
             })
         }
+        if (to >= today) item(key = "autoplan") {
+            AutoPlanButton("Hét tervezése", app, Modifier.testTag("autoPlanWeek")) { app.planDays(from, to) }
+        }
         item(key = "who") { WhoFilter(app, members) }
         noMatch(app, occs)
 
@@ -161,5 +174,52 @@ fun WeekScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
     }
 }
 
+/**
+ * Automatikus tervezés (R37): a gomb kiszámolja, mely egyszeri teendők kerüljenek későbbre (vagy kihez), hogy senkinek
+ * ne legyen egy napon a keretnél több teendője; a javaslat jóváhagyás után érvényes.
+ */
+@Composable
+private fun AutoPlanButton(label: String, app: AppState, modifier: Modifier, plan: () -> List<PlanMove>) {
+    val ctx = LocalContext.current
+    val cap = app.config.value.collectAsState().value.dailyCapMinutes
+    var moves by remember { mutableStateOf<List<PlanMove>?>(null) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(
+            onClick = {
+                val m = plan()
+                if (m.isEmpty()) toast(ctx, "Minden belefér a napi ${Hu.minutes(cap)} keretbe.") else moves = m
+            },
+            modifier = modifier,
+        ) { Text("$label (max ${Hu.minutes(cap)}/fő)") }
+    }
+    moves?.let { m ->
+        val data = app.store.data.value
+        AlertDialog(
+            onDismissRequest = { moves = null },
+            title = { Text("Automatikus tervezés") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Az ismétlődő teendők maradnak. Hogy senkinek ne legyen egy napon több teendője a keretnél (${Hu.minutes(cap)}), ezek az egyszeri teendők változnak:",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    for (mv in m) {
+                        val day = if (mv.to == mv.from) Hu.short(mv.to) else "${Hu.short(mv.from)} → ${dayHeader(mv.to, app.today)}"
+                        Text(
+                            "• ${mv.title} (${Hu.minutes(mv.minutes)}): $day · ${data.member(mv.assigneeId)?.name ?: "?"}",
+                            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("move:${mv.title}"),
+                        )
+                    }
+                    Text("A keret a Beállításokban módosítható.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { app.applyPlan(m); moves = null; toast(ctx, "${m.size} teendő átütemezve") }, modifier = Modifier.testTag("applyPlan")) { Text("Alkalmazás") }
+            },
+            dismissButton = { TextButton(onClick = { moves = null }) { Text("Mégse") } },
+        )
+    }
+}
+
 /** Gyors hozzáadásnál a fülhöz illő alapértékek. */
-fun defaultCategory(tab: Tab): Category = if (tab == Tab.SHOPPING) Category.SHOPPING else Category.CHORE
+fun defaultCategory(tab: Tab): Category = if (tab == Tab.SHOPPING) Category.SHOPPING else Category.DEFAULT

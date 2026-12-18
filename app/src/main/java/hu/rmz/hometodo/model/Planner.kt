@@ -34,6 +34,9 @@ data class Occ(
     val closed: Boolean get() = done || skipped
 }
 
+/** Az automatikus tervezés egy javaslata (R37): az egyszeri teendő [from] napról [to] napra, [assigneeId] felelőssel. */
+data class PlanMove(val taskId: String, val title: String, val from: LocalDate, val to: LocalDate, val assigneeId: String, val minutes: Int)
+
 /** Egy személy (vagy memberId == null esetén „Bárki”) terhelése (R5). */
 data class Load(
     val memberId: String?,
@@ -203,6 +206,66 @@ object Planner {
             load[who] = load[who]!! + o.minutes
             o to who
         }
+    }
+
+    /** Az alapértelmezett napi keret személyenként percben (R37). */
+    const val DEFAULT_DAILY_CAP = 180
+
+    /**
+     * Automatikus tervezés (R37): az ismétlődő teendők a helyükön maradnak, a [from]–[to] napokra eső, még nem kész
+     * egyszeri teendők pedig úgy tolódnak későbbre, hogy senkinek ne legyen egy napon [cap] percnél több teendője.
+     *
+     * - A nap terhelésébe a személyre szóló, nem kihagyott dátumhoz kötött alkalmak számítanak (az elvégzettek is);
+     *   a kiosztatlan ismétlődők és a „heti 1×” teendők nem.
+     * - Napon belül a fontosabb (prioritás), majd a régebbi határidejű, majd a hosszabb teendő marad elöl.
+     * - Egy teendő csak későbbre kerül, korábbra soha; a [to] utáni napokra is tolódhat, legfeljebb [horizonDays] napig.
+     * - A kiosztatlan („Bárki”) egyszeri teendőt annak adja, akinek azon a napon belefér (a kevésbé terhelt elöl).
+     * - Ha a teendő egymagában is hosszabb a keretnél, az első olyan napra kerül, amikor a felelősének még nincs teendője.
+     * @return csak a változások (új nap vagy új felelős).
+     */
+    fun autoPlan(data: HomeData, from: LocalDate, to: LocalDate, cap: Int, today: LocalDate, horizonDays: Long = 60): List<PlanMove> {
+        val members = data.liveMembers.map { it.id }
+        if (members.isEmpty() || cap <= 0) return emptyList()
+        val start = maxOf(from, today)
+        if (to < start) return emptyList()
+        val candidates = data.liveTasks
+            .filter { it.repeat.type == RepeatType.ONCE && startDate(it.repeat) <= to }
+            .map { occ(data, it, OccKind.DATED, startDate(it.repeat)) }
+            .filter { !it.done && it.date!! >= start }
+        if (candidates.isEmpty()) return emptyList()
+        val moving = candidates.map { it.task.id }.toSet()
+        val load = HashMap<Pair<String, LocalDate>, Int>()
+        val counted = HashSet<LocalDate>()
+        fun loadOf(m: String, d: LocalDate): Int {
+            if (counted.add(d)) {
+                for (o in dated(data, d, d)) {
+                    if (o.skipped || o.task.id in moving || o.assigneeId == null) continue
+                    load.merge(o.assigneeId to d, o.minutes, Int::plus)
+                }
+            }
+            return load[m to d] ?: 0
+        }
+        val out = ArrayList<PlanMove>()
+        val order = candidates.sortedWith(
+            compareBy<Occ>({ it.task.prio }, { it.task.carriedFrom ?: it.date.toString() }, { -it.minutes }, { it.task.title.lowercase() }, { it.task.id }),
+        )
+        for (o in order) {
+            val orig = o.date!!
+            val who = o.assigneeId
+            var d = orig
+            var pick: String? = null
+            val last = maxOf(to, orig).plusDays(horizonDays)
+            while (d <= last) {
+                val options = (if (who != null) listOf(who) else members).sortedBy { loadOf(it, d) }
+                pick = options.firstOrNull { loadOf(it, d) + o.minutes <= cap || loadOf(it, d) == 0 }
+                if (pick != null) break
+                d = d.plusDays(1)
+            }
+            if (pick == null) continue // a horizonton belül sehol nem fér el: marad
+            load.merge(pick to d, o.minutes, Int::plus)
+            if (d != orig || pick != who) out += PlanMove(o.task.id, o.task.title, orig, d, pick, o.minutes)
+        }
+        return out.sortedWith(compareBy({ it.to }, { it.title.lowercase() }))
     }
 
     /** A következő bevásárlás alkalom a megadott naptól 14 napon belül (R9). */

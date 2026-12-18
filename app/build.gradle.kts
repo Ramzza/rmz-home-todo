@@ -27,8 +27,8 @@ android {
         applicationId = "hu.rmz.hometodo"
         minSdk = 26
         targetSdk = 37
-        versionCode = 8
-        versionName = "1.5.1"
+        versionCode = 9
+        versionName = "1.6.0"
     }
 
     signingConfigs {

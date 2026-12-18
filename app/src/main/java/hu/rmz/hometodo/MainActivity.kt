@@ -50,6 +50,11 @@ import hu.rmz.hometodo.ui.AppIcons
 import hu.rmz.hometodo.ui.AppState
 import hu.rmz.hometodo.ui.CalendarDialog
 import hu.rmz.hometodo.ui.HomeTheme
+import hu.rmz.hometodo.ui.HomeSection
+import hu.rmz.hometodo.ui.HomeTabScreen
+import hu.rmz.hometodo.ui.RecipeEditor
+import hu.rmz.hometodo.ui.RecipeScreen
+import hu.rmz.hometodo.ui.InvEditor
 import hu.rmz.hometodo.ui.OccSheet
 import hu.rmz.hometodo.ui.Overlay
 import hu.rmz.hometodo.ui.PairHostScreen
@@ -188,6 +193,9 @@ fun AppRoot(app: AppState) {
     }
     when (overlay) {
         is Overlay.EditTask -> key(overlay) { TaskEditor(app, data, overlay) }
+        is Overlay.ViewRecipe -> key(overlay) { RecipeScreen(app, data, overlay) }
+        is Overlay.EditRecipe -> key(overlay) { RecipeEditor(app, data, overlay) }
+        is Overlay.EditInv -> key(overlay) { InvEditor(app, data, overlay) }
         Overlay.Settings -> SettingsScreen(
             app, data, onExport, onImport = { importLauncher.launch(arrayOf("*/*")) },
             onBackup = { backupSaveLauncher.launch(backupName()) },
@@ -228,13 +236,14 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
         Tab.WEEK -> "Heti terv"
         Tab.SHOPPING -> "Bevásárlólista"
         Tab.TASKS -> "Minden feladat"
+        Tab.HOME -> app.homeSection.label
         Tab.STATS -> "Kimutatás"
     }
     val conflicts = data.conflicts().size
     val day = app.viewDay
     val title2 = if (app.tab == Tab.TODAY && day != app.today) Hu.relDay(day, app.today) else title
     val subtitle = if (app.tab == Tab.TODAY) Hu.long(day).replaceFirstChar { it.uppercase() } else null
-    val searchable = app.tab != Tab.STATS
+    val searchable = app.tab != Tab.STATS && !(app.tab == Tab.HOME && app.homeSection == HomeSection.MENU)
     val compactable = app.tab == Tab.TODAY || app.tab == Tab.WEEK || app.tab == Tab.TASKS
     Scaffold(
         topBar = {
@@ -245,6 +254,10 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
                 }
                 if (compactable) IconButton(onClick = { app.updateCompact(!app.compact) }, modifier = Modifier.testTag("compact")) {
                     Icon(if (app.compact) AppIcons.Expand else AppIcons.Compact, if (app.compact) "Részletek mutatása" else "Tömör nézet")
+                }
+                // A kimutatás a felső sávból nyílik (R20); az alsó sávban az Otthon fül van a helyén.
+                IconButton(onClick = { app.tab = if (app.tab == Tab.STATS) Tab.TODAY else Tab.STATS }, modifier = Modifier.testTag("stats")) {
+                    Icon(AppIcons.Stats, "Kimutatás")
                 }
                 IconButton(onClick = { app.sync.syncNow() }) {
                     Box(contentAlignment = Alignment.Center) {
@@ -260,8 +273,8 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
         },
         bottomBar = {
             NavigationBar {
-                val icons = mapOf(Tab.TODAY to AppIcons.Today, Tab.WEEK to AppIcons.Week, Tab.SHOPPING to AppIcons.Cart, Tab.TASKS to AppIcons.List, Tab.STATS to AppIcons.Stats)
-                for (t in Tab.entries) {
+                val icons = mapOf(Tab.TODAY to AppIcons.Today, Tab.WEEK to AppIcons.Week, Tab.SHOPPING to AppIcons.Cart, Tab.TASKS to AppIcons.List, Tab.HOME to AppIcons.Kitchen)
+                for (t in Tab.entries.filter { it in icons }) {
                     NavigationBarItem(
                         selected = app.tab == t,
                         onClick = { app.tab = t },
@@ -273,7 +286,15 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
             }
         },
         floatingActionButton = {
-            if (app.tab != Tab.SHOPPING && app.tab != Tab.STATS) FloatingActionButton(
+            if (app.tab == Tab.HOME) {
+                when (app.homeSection) {
+                    HomeSection.RECIPES -> FloatingActionButton(onClick = { app.open(Overlay.EditRecipe(null)) }, modifier = Modifier.testTag("fab")) { Icon(AppIcons.Add, "Új recept") }
+                    HomeSection.INVENTORY -> FloatingActionButton(
+                        onClick = { app.open(Overlay.EditInv(null, app.invPlace.orEmpty())) }, modifier = Modifier.testTag("fab"),
+                    ) { Icon(AppIcons.Add, "Új tétel") }
+                    HomeSection.MENU -> {}
+                }
+            } else if (app.tab != Tab.SHOPPING && app.tab != Tab.STATS) FloatingActionButton(
                 onClick = { app.open(Overlay.EditTask(null, defaultCategory(app.tab), if (app.tab == Tab.TODAY) app.viewDay else null)) },
                 modifier = Modifier.testTag("fab"),
             ) { Icon(AppIcons.Add, "Új feladat") }
@@ -284,6 +305,7 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
             Tab.WEEK -> WeekScreen(app, data, pad)
             Tab.SHOPPING -> ShoppingScreen(app, data, pad)
             Tab.TASKS -> TasksScreen(app, data, pad)
+            Tab.HOME -> HomeTabScreen(app, data, pad)
             Tab.STATS -> StatsScreen(app, data, pad)
         }
     }

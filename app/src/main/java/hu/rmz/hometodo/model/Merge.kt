@@ -79,6 +79,9 @@ fun HomeData.merge(other: HomeData): HomeData = HomeData(
     assignments = mergeMaps(assignments, other.assignments),
     shopping = mergeMaps(shopping, other.shopping),
     stores = mergeMaps(stores, other.stores),
+    recipes = mergeMaps(recipes, other.recipes),
+    inventory = mergeMaps(inventory, other.inventory),
+    menu = mergeMaps(menu, other.menu),
 )
 
 /** Hibrid logikai óra: monoton nő, és sosem marad le a látott távoli időbélyegek mögött. */

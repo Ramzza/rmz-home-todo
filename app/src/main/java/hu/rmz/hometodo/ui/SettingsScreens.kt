@@ -1,5 +1,6 @@
 package hu.rmz.hometodo.ui
 
+import hu.rmz.hometodo.model.Hu
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -114,6 +115,15 @@ fun SettingsScreen(app: AppState, data: HomeData, onExport: () -> Unit, onImport
                 }
                 OutlinedButton(onClick = { newMember = true }) { Text("Új tag") }
             }
+            Section("Automatikus tervezés") {
+                Text("Napi keret személyenként: ${Hu.minutes(cfg.dailyCapMinutes)}")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (m in listOf(60, 90, 120, 150, 180, 240, 300, 360)) {
+                        FilterChip(selected = cfg.dailyCapMinutes == m, onClick = { app.setDailyCap(m) }, label = { Text(Hu.minutes(m)) }, modifier = Modifier.testTag("cap:$m"))
+                    }
+                }
+                Small("A Ma és a Hét nézet „tervezése” gombja az ismétlődő teendőket a helyükön hagyja, az egyszerieket pedig későbbre tolja (a kiosztatlanokat ki is osztja), hogy senkinek ne legyen egy napon ennél több teendője.")
+            }
             Section("Üzletek a bevásárlólistához") {
                 for (s in data.liveStores) {
                     Row(Modifier.fillMaxWidth().clickable { editStore = s }.padding(vertical = 6.dp).testTag("store:${s.name}"), verticalAlignment = Alignment.CenterVertically) {
@@ -159,7 +169,7 @@ fun SettingsScreen(app: AppState, data: HomeData, onExport: () -> Unit, onImport
                 Small("Szerver és felhő nélkül, a közös Wi-Fi hálózaton. Minden üzenet AES-256-GCM-mel titkosított és hitelesített; a kulcs csak a párosított telefonokon van, az Android Keystore védi.")
             }
             Section("Biztonsági mentés") {
-                Small("Az összes adat (teendők, elvégzések, bevásárlólista) olvasható JSON fájlba. Egy újabb alkalmazásverzióba vagy újratelepítés után is betölthető; betöltéskor összefésül, így az azóta történt módosítások nem vesznek el. A fájl nem titkosított.")
+                Small("Az összes adat (teendők, elvégzések, bevásárlólista, receptek, leltár, menü) olvasható JSON fájlba. Egy újabb alkalmazásverzióba vagy újratelepítés után is betölthető; betöltéskor összefésül, így az azóta történt módosítások nem vesznek el. A fájl nem titkosított.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onBackup, modifier = Modifier.testTag("backupExport")) { Text("Mentés fájlba") }
                     OutlinedButton(onClick = onRestore, modifier = Modifier.testTag("backupImport")) { Text("Betöltés") }
