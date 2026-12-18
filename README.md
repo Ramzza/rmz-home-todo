@@ -1,6 +1,6 @@
 # Otthoni teendők (rmz-home-todo)
 
-Android alkalmazás a háztartás közös teendőihez, céljaihoz és bevásárlólistájához, két (vagy több) telefonon. **Nincs szerver és nincs felhő:** a telefonok a közös Wi-Fi-n, titkosítva szinkronizálnak.
+Android alkalmazás a háztartás közös teendőihez, bevásárlólistájához, receptjeihez, heti menüjéhez és leltárához, két (vagy több) telefonon. **Nincs szerver és nincs felhő:** a telefonok a közös Wi-Fi-n, titkosítva szinkronizálnak.
 
 A követelmények a [PRD.md](PRD.md) fájlban vannak.
 
@@ -12,7 +12,11 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 - **Naptárba küldés:** az alkalom lapjáról egy teendő a telefon naptárába (pl. a Google Naptárba) tehető választott nappal, időponttal és emlékeztetővel (1 nappal / 1 órával előtte vagy egyéni). A dátumválasztókban a hét hétfővel kezdődik.
 - **Prioritás:** 1-től 5-ig (1 = legfontosabb), színkóddal; a listák napon belül eszerint rendeznek.
 - **Feladatok:** gyakoriság szerint csoportosítva, az egyszeri teendők külön, a lista elején (az elvégzettek összecsukva), vagy kategória szerint. Csoporton belül prioritás vagy határidő szerint rendezhető (határidőnél látszik a következő esedékesség). Bármely feladat lemásolható.
-- **Kategóriák:** 🧹 Házimunka, 🛒 Bevásárlás, 🎯 Cél, 🎓 Doktori, 🌙 Altatás alatt (a *Kategória szerint* nézetben egyben látszik, mit lehet egy altatás alatt elvégezni), 📌 Egyéb.
+- **Kategóriák:** 🛒 Bevásárlás, 🧹 Házimunka és 📋 Teendő (az új feladat alapból Teendő). A korábbi Cél, Doktori, Altatás alatt és Egyéb feladatok Teendőként látszanak.
+- **Automatikus tervezés:** a *Ma* nézetben a választott nap, a *Hét* nézetben a hét „tervezése” gomb az ismétlődő teendőket a helyükön hagyja, az egyszerieket pedig későbbre tolja (a kiosztatlanokat ki is osztja), hogy senkinek ne legyen egy napon a keretnél több teendője. A keret alapból 3 óra/fő, a *Beállítások → Automatikus tervezés* részben állítható. A javaslat jóváhagyás után érvényes, az eredeti határidő látszik.
+- **Receptek** (*Otthon* fül): név, adag, idő, hozzávalók soronként („50 dkg csirkemell”, „1 ek olaj”, „só”), elkészítés és forrás link. A recept lapja megmutatja, melyik hozzávaló van meg otthon a leltár szerint.
+- **Leltár** (*Otthon* fül): mi van otthon és hol (hűtő, fagyasztó, kamra, gyógyszerek, lenti / fenti vésztartalék vagy saját hely), mennyi és mikor jár le. A lejárt és 30 napon belül lejáró tételek kiemelve; a mennyiség +/− gombbal állítható.
+- **Heti menü** (*Otthon* fül): a hét napjaihoz receptek rendelhetők. A *Menü javaslat* az üres napokra a leltár alapján javasol (elöl, amihez több minden van otthon, ismétlés nélkül), a *Hiányzók a listára* a hiányzó hozzávalókat összevonva a Lidl (vagy választott üzlet) bevásárlólistájára teszi. Az *elkészült* pipa levonja a hozzávalókat a leltárból.
 - **Hét:** naptári hét vagy a következő 7 nap, napokra bontva és lapozhatóan.
 - **Terhelés:** személyenként az összes idő, a kész és a hátralévő idő percben. A kiosztatlan („Bárki”) teendőket egy gombbal kiegyenlítve lehet szétosztani.
 - **Alkalmankénti átosztás:** egy ismétlődő teendő egyetlen alkalma átadható a másiknak (pl. „ma te főzöl”), a többi alkalom nem változik.
@@ -22,7 +26,7 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 - **Kategóriák a bevásárlólistán:** Zöldség, Gyümölcs, Kenyérféle, Tejtermék, Felvágott, Húsféle, Friss tészta, Fagyasztó, Kamra, Édesség, Háztartás/tisztálkodás, vagy saját. Felvételkor vagy a tételre koppintva adható meg. A lista üzlet vagy kategória szerint csoportosítható.
 - **Bevásárlás feladat:** a *Bevásárlás* kategóriájú feladatnál kiválasztható az üzlet, és a feladat annak a venni való tételszámát mutatja (az alkalom lapján a tételeket is), a lista pedig a következő bevásárlás napját és felelősét.
 - **Lista betöltése táblázatból:** CSV fájlból (pl. Google Táblázat), lásd [lent](#bevásárlólista-betöltése-táblázatból).
-- **Kimutatás:** hetente ki mennyit végzett el (darab, idő), heti összevetés és az elmúlt hetek egyenlege. Az automatikus elosztás ezt beszámítja, így hosszabb távon is kiegyenlítődik a terhelés.
+- **Kimutatás** (a felső sáv ikonjával): hetente ki mennyit végzett el (darab, idő), heti összevetés és az elmúlt hetek egyenlege. Az automatikus elosztás ezt beszámítja, így hosszabb távon is kiegyenlítődik a terhelés.
 - **Biztonsági mentés:** olvasható JSON fájlba, ami újabb verzióba vagy újratelepítés után betölthető.
 
 ## Szinkron és biztonság
@@ -36,12 +40,13 @@ A követelmények a [PRD.md](PRD.md) fájlban vannak.
 | Kulcstárolás | Android Keystore-ral titkosítva. Felhőmentés és eszközátvitel kikapcsolva. |
 | Háttér | Előtérszolgáltatás (`connectedDevice`, alacsony prioritású értesítéssel), így a másik telefon akkor is eléri, ha az alkalmazás zárva van. Kikapcsolható. Módosítás után ~1,5 másodperccel szinkronizál, és 10 percenként is. |
 | Tartalék | Titkosított exportfájl (`.rmzhome`), ami bármilyen csatornán (pl. Signalon) átküldhető. Csak párosított telefon tudja megnyitni. |
-| Mentés | Olvasható JSON (`Beállítások → Biztonsági mentés`), nem titkosított. Betöltéskor összefésül, így az azóta történt módosítások nem vesznek el. Új telefonon az első képernyőn „Visszaállítás mentésből”. |
+| Mentés | Olvasható JSON (`Beállítások → Biztonsági mentés`) a receptekkel, a leltárral és a menüvel együtt, nem titkosított. Betöltéskor összefésül, így az azóta történt módosítások nem vesznek el. Új telefonon az első képernyőn „Visszaállítás mentésből”. |
 
 ## Verziók közötti kompatibilitás
 
 - Minden új mezőnek van alapértéke, ezért az új verzió beolvassa a régiek adatfájlját, mentését és szinkronüzenetét.
 - Az ismeretlen mezőket és értékeket az alkalmazás átugorja, így egy újabb verzió mentése is betölthető (a csak ott létező részek nélkül), és eltérő verziójú telefonok is szinkronizálnak. A régebbi verziójú telefonon végzett módosításoknál nincs ütközésfigyelés, ott a későbbi nyer. Az 1.2.0 előtti verzió az új kategóriákat (Doktori, Altatás alatt) házimunkának látja, a kihagyott alkalmat pedig nyitottnak; ettől az újabb telefonon nem változnak. Az évenkénti (egyéni) ismétlődést az 1.3.0 előtti verzió „12 havonta” szabályként látja, ugyanazokon a napokon. Az 1.4.0 előtti verzió a Bevásárlás feladat üzletét nem ismeri (ott a teljes lista tételszáma látszik), és a nem elvégzett egyszeri teendőt nem hozza át, de az újabb telefon által áthozott határidőt látja.
+- Az 1.6.0 előtti verzió a recepteket, a leltárt és a menüt nem ismeri (ott nem látszanak, és a szinkron nem törli őket), a Teendő kategóriát „Egyéb”-ként látja.
 - **Az 1.5.1-re mindkét telefont frissítsd, mielőtt az állandó bevásárlólistát használjátok.** A régebbi verzióban a kipipált tételek „Megvett”-ként látszanak, és az ottani *Törlés* gomb az állandó lista összes kipipált tételét törölné (szinkron után mindkét telefonon). A kategóriát a régebbi verzió nem ismeri, az ott módosított tételről lekerül.
 - Frissítés utáni első indításkor az alkalmazás másolatot készít a régi adatfájlról (`home.v<verzió>.bak.json`), az olvashatatlan adatfájlt pedig félreteszi (`home.broken-<idő>.json`), és nem írja felül.
 - Szabály a fejlesztéshez: új mező csak alapértékkel kerülhet be, meglévő mezőt nem szabad átnevezni vagy más jelentéssel használni, és a `Backup.VERSION` csak akkor nő, ha a régi olvasó már nem értené a mentést.

@@ -47,6 +47,8 @@ data class LocalConfig(
     /** A naptárba küldés legutóbb választott naptára és emlékeztetője percben (R31); [NO_REMINDER] = nincs. */
     val calendarId: Long? = null,
     val calendarReminder: Int = 60,
+    /** Az automatikus tervezés napi kerete személyenként percben (R37). */
+    val dailyCapMinutes: Int = 180,
 )
 
 /** A háztartás kulcsának védelme. */

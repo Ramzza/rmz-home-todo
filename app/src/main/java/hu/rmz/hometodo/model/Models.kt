@@ -47,15 +47,31 @@ interface Rec<T : Rec<T>> {
 /**
  * Feladatkategóriák. Új érték csak a végére vagy közéjük kerülhet, a meglévők neve nem változhat (sorosítás név szerint).
  * A régebbi verzió az ismeretlen kategóriát házimunkának olvassa (R23).
+ *
+ * Az 1.6.0-tól három kategória választható (R26): Bevásárlás, Házimunka és Teendő (az [OTHER] értéken, ez az alapértelmezés).
+ * A korábbi Cél, Doktori és Altatás alatt értékek megmaradnak a régi adatok és a régebbi telefonok miatt,
+ * de Teendőként látszanak ([shown]); szerkesztés után Teendőként mentődnek.
  */
 @Serializable
 enum class Category(val label: String, val emoji: String) {
     CHORE("Házimunka", "🧹"),
     SHOPPING("Bevásárlás", "🛒"),
-    GOAL("Cél", "🎯"),
-    DOCTORAL("Doktori", "🎓"),
-    BEDTIME("Altatás alatt", "🌙"),
-    OTHER("Egyéb", "📌"),
+    GOAL("Teendő", "📋"),
+    DOCTORAL("Teendő", "📋"),
+    BEDTIME("Teendő", "📋"),
+    OTHER("Teendő", "📋"),
+    ;
+
+    /** A felületen látszó kategória: a megszűnt értékek a Teendő csoportba tartoznak. */
+    val shown: Category get() = if (this == CHORE || this == SHOPPING) this else OTHER
+
+    companion object {
+        /** A választható kategóriák a szerkesztőben és a csoportosításban (R26). */
+        val selectable = listOf(SHOPPING, CHORE, OTHER)
+
+        /** Az új feladat kategóriája (R26). */
+        val DEFAULT = OTHER
+    }
 }
 
 @Serializable
@@ -277,13 +293,26 @@ data class HomeData(
     val assignments: Map<String, Assignment> = emptyMap(),
     val shopping: Map<String, ShopItem> = emptyMap(),
     val stores: Map<String, Store> = emptyMap(),
+    /** Receptkönyvtár (R38). Az 1.6.0 előtti verzió nem ismeri, ott kimarad. */
+    val recipes: Map<String, Recipe> = emptyMap(),
+    /** Leltár (R39). */
+    val inventory: Map<String, InvItem> = emptyMap(),
+    /** Heti menü napokra bontva, kulcs: a nap ISO dátuma (R40). */
+    val menu: Map<String, MenuDay> = emptyMap(),
 ) {
     val liveMembers: List<Member> get() = members.values.filter { !it.deleted }.sortedBy { it.name.lowercase() }
     val liveTasks: List<TaskDef> get() = tasks.values.filter { !it.deleted }
     val liveShopping: List<ShopItem> get() = shopping.values.filter { !it.deleted }
     val liveStores: List<Store> get() = stores.values.filter { !it.deleted }.sortedWith(compareBy<Store>({ it.order }, { it.name.lowercase() }))
 
+    val liveRecipes: List<Recipe> get() = recipes.values.filter { !it.deleted }.sortedWith(compareBy(byTitleHu) { it.name })
+    val liveInventory: List<InvItem> get() = inventory.values.filter { !it.deleted }
+
     fun member(id: String?): Member? = id?.let { members[it] }?.takeIf { !it.deleted }
+    fun recipe(id: String?): Recipe? = id?.let { recipes[it] }?.takeIf { !it.deleted }
+
+    /** Az adott nap menüje (R40): a még meglévő receptek, a felvétel sorrendjében. */
+    fun menuOn(day: LocalDate): List<Recipe> = menu[day.toString()]?.takeIf { !it.deleted }?.recipeIds.orEmpty().mapNotNull { recipe(it) }
     fun store(id: String?): Store? = id?.let { stores[it] }?.takeIf { !it.deleted }
 
     /** Ugyanabban az üzletben ugyanaz a név ugyanazt a tételt jelenti (R34). */
@@ -310,9 +339,94 @@ data class HomeData(
         return liveShopping.filter { !it.bought && (sid == null || it.storeId == sid) }
     }
 
-    fun maxStampTime(): Long = sequenceOf<Map<String, Rec<*>>>(members, tasks, completions, assignments, shopping, stores)
+    fun maxStampTime(): Long = sequenceOf<Map<String, Rec<*>>>(members, tasks, completions, assignments, shopping, stores, recipes, inventory, menu)
         .flatMap { it.values.asSequence() }
         .maxOfOrNull { it.stamp.t } ?: 0L
+}
+
+/** Egy recept hozzávalója (R38); a mennyiség hiányozhat („só”). */
+@Serializable
+data class Ingredient(
+    val name: String,
+    val amount: Double? = null,
+    val unit: String = "",
+) {
+    /** „2 kg krumpli”, „só”. */
+    val text: String get() = listOfNotNull(amount?.let { Hu.amount(it, unit) }, name).joinToString(" ")
+}
+
+/** Recept a receptkönyvtárban (R38). */
+@Serializable
+data class Recipe(
+    override val id: String,
+    val name: String,
+    val servings: Int = 4,
+    val minutes: Int = 0,
+    val ingredients: List<Ingredient> = emptyList(),
+    val steps: String = "",
+    /** Forrás, pl. egy weboldal címe. */
+    val link: String = "",
+    override val stamp: Stamp = Stamp.ZERO,
+    override val deleted: Boolean = false,
+    override val vv: Map<String, Long> = emptyMap(),
+    override val alt: Recipe? = null,
+    override val res: Boolean = false,
+) : Rec<Recipe> {
+    override fun meta(stamp: Stamp, vv: Map<String, Long>, alt: Recipe?, res: Boolean) = copy(stamp = stamp, vv = vv, alt = alt, res = res)
+    override fun content(): Any = copy(stamp = Stamp.ZERO, vv = emptyMap(), alt = null, res = false)
+}
+
+/** A leltár alap helyei (R39); saját hely is megadható. */
+val InvPlaces = listOf("Hűtő", "Fagyasztó", "Kamra", "Gyógyszerek", "Lenti vésztartalék", "Fenti vésztartalék")
+
+/**
+ * A leltár egy tétele (R39): mi van otthon, hol és mennyi. A 0 mennyiségű tétel a leltárban marad (elfogyott).
+ * @param amount null = nincs megszámolva, csak „van”.
+ * @param expires ISO dátum, lejárati / minőségmegőrzési idő; null = nincs megadva.
+ */
+@Serializable
+data class InvItem(
+    override val id: String,
+    val name: String,
+    val place: String = "",
+    val amount: Double? = null,
+    val unit: String = "",
+    val expires: String? = null,
+    val notes: String = "",
+    override val stamp: Stamp = Stamp.ZERO,
+    override val deleted: Boolean = false,
+    override val vv: Map<String, Long> = emptyMap(),
+    override val alt: InvItem? = null,
+    override val res: Boolean = false,
+) : Rec<InvItem> {
+    override fun meta(stamp: Stamp, vv: Map<String, Long>, alt: InvItem?, res: Boolean) = copy(stamp = stamp, vv = vv, alt = alt, res = res)
+    override fun content(): Any = copy(stamp = Stamp.ZERO, vv = emptyMap(), alt = null, res = false)
+
+    /** Van-e belőle (meg nem számolt, vagy pozitív mennyiség). */
+    val inStock: Boolean get() = amount == null || amount > 0
+
+    val qtyText: String get() = amount?.let { Hu.amount(it, unit.ifBlank { DEFAULT_UNIT }) } ?: ""
+
+    val expiryDate: LocalDate? get() = expires?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+}
+
+/**
+ * Egy nap menüje (R40). Azonosító: a nap ISO dátuma.
+ * @param cooked a már elkészült receptek; ezek hozzávalói le lettek vonva a leltárból.
+ */
+@Serializable
+data class MenuDay(
+    override val id: String,
+    val recipeIds: List<String> = emptyList(),
+    val cooked: List<String> = emptyList(),
+    override val stamp: Stamp = Stamp.ZERO,
+    override val deleted: Boolean = false,
+    override val vv: Map<String, Long> = emptyMap(),
+    override val alt: MenuDay? = null,
+    override val res: Boolean = false,
+) : Rec<MenuDay> {
+    override fun meta(stamp: Stamp, vv: Map<String, Long>, alt: MenuDay?, res: Boolean) = copy(stamp = stamp, vv = vv, alt = alt, res = res)
+    override fun content(): Any = copy(stamp = Stamp.ZERO, vv = emptyMap(), alt = null, res = false)
 }
 
 fun occKey(taskId: String, dateKey: String) = "$taskId@$dateKey"

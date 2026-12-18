@@ -1,5 +1,8 @@
 package hu.rmz.hometodo.ui
 
+import hu.rmz.hometodo.model.MenuDay
+import hu.rmz.hometodo.model.InvItem
+import hu.rmz.hometodo.model.Recipe
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -139,6 +142,9 @@ private fun title(r: Rec<*>, data: HomeData): String = when (r) {
     is ShopItem -> r.name
     is Member -> r.name
     is Store -> r.name
+    is Recipe -> r.name
+    is InvItem -> r.name
+    is MenuDay -> "Menü: " + (runCatching { Hu.short(LocalDate.parse(r.id)) }.getOrNull() ?: r.id)
     is Assignment -> occLabel(r.id, data)
     is Completion -> occLabel(r.id, data)
     else -> r.id
@@ -167,6 +173,25 @@ private fun describe(r: Rec<*>, data: HomeData): Map<String, String> {
         )
         is Member -> linkedMapOf("Állapot" to state, "Név" to r.name, "Szín" to "#%06X".format(r.color and 0xFFFFFF))
         is Store -> linkedMapOf("Állapot" to state, "Név" to r.name)
+        is Recipe -> linkedMapOf(
+            "Állapot" to state,
+            "Megnevezés" to r.name,
+            "Adag / idő" to "${r.servings} adag · ${Hu.minutes(r.minutes)}",
+            "Hozzávalók" to r.ingredients.joinToString(", ") { it.text }.ifBlank { "–" },
+            "Elkészítés" to r.steps.ifBlank { "–" },
+        )
+        is InvItem -> linkedMapOf(
+            "Állapot" to state,
+            "Név" to r.name,
+            "Hely" to r.place.ifBlank { "–" },
+            "Mennyiség" to (if (r.amount == null) "nincs megszámolva" else r.qtyText),
+            "Lejárat" to (r.expiryDate?.let { Hu.short(it) } ?: "–"),
+            "Megjegyzés" to r.notes.ifBlank { "–" },
+        )
+        is MenuDay -> linkedMapOf(
+            "Ételek" to (if (r.deleted) "–" else r.recipeIds.map { data.recipe(it)?.name ?: "(törölt recept)" }.joinToString(", ").ifBlank { "–" }),
+            "Elkészült" to r.cooked.map { data.recipe(it)?.name ?: "?" }.joinToString(", ").ifBlank { "–" },
+        )
         is Assignment -> linkedMapOf(
             "Alkalom" to occLabel(r.id, data),
             "Felelős" to if (r.deleted) "a feladat alap felelőse" else (data.member(r.assigneeId)?.name ?: "Bárki"),

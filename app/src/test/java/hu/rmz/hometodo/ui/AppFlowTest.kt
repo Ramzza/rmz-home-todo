@@ -393,7 +393,8 @@ class AppFlowTest {
     fun statsShowWhoDidWhat() {
         createHousehold()
         tapTag("check:Mosogatás / mosogatógép")
-        tapTag("tab:STATS")
+        // a Kimutatás a felső sávból nyílik
+        tapTag("stats")
         rule.onNodeWithTag("statsWeek").assertIsDisplayed()
         rule.onNode(hasTestTag("stat:Anna") and hasAnyDescendant(hasText("1 db · 15 perc"))).assertExists()
         tapTag("balance:8")
@@ -443,25 +444,31 @@ class AppFlowTest {
     }
 
     @Test
-    fun newCategoriesInEditorAndBroomOnChores() {
+    fun threeCategoriesInEditorTodoByDefaultAndBroomOnChores() {
         createHousehold()
+        // egy régi (1.6.0 előtti) „Doktori” feladat
+        app.store.edit { saveTask(TaskDef("old", "Szakirodalom olvasása", Category.DOCTORAL, repeat = hu.rmz.hometodo.model.Repeat(RepeatType.ANYTIME, today.toString()))) }
         tapTag("tab:TASKS")
         rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("task:Porszívózás"))
         rule.onNodeWithTag("task:Porszívózás").assert(hasText("🧹", substring = true))
         tapTag("fab")
-        rule.onNodeWithTag("title").performTextInput("Szakirodalom olvasása")
-        tapTag("cat:DOCTORAL")
+        rule.onNodeWithTag("cat:OTHER").assertIsSelected()
+        rule.onNodeWithTag("cat:CHORE").assertExists()
+        rule.onNodeWithTag("cat:SHOPPING").assertExists()
+        for (gone in listOf("GOAL", "DOCTORAL", "BEDTIME")) rule.onNodeWithTag("cat:$gone").assertDoesNotExist()
+        rule.onNodeWithTag("title").performTextInput("Csekk feladása")
         tapTag("save")
-        assertEquals(Category.DOCTORAL, app.store.data.value.liveTasks.single { it.title == "Szakirodalom olvasása" }.category)
-        tapTag("fab")
-        rule.onNodeWithTag("title").performTextInput("Hangoskönyv")
-        tapTag("cat:BEDTIME")
-        tapTag("repeat:ANYTIME")
-        tapTag("save")
+        assertEquals(Category.OTHER, app.store.data.value.liveTasks.single { it.title == "Csekk feladása" }.category)
         rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("byCategory"))
         tapTag("byCategory")
-        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("catGroup:BEDTIME"))
-        rule.onNodeWithText("🌙 Altatás alatt").assertIsDisplayed()
+        rule.onNodeWithTag("catGroup:GOAL").assertDoesNotExist()
+        rule.onNodeWithTag("taskList").performScrollToNode(hasTestTag("catGroup:OTHER"))
+        rule.onNodeWithText("📋 Teendő").assertIsDisplayed()
+        // a régi kategóriájú feladat is a Teendők között van, és szerkesztve Teendőként mentődik
+        tapTask("Szakirodalom olvasása")
+        rule.onNodeWithTag("cat:OTHER").assertIsSelected()
+        tapTag("save")
+        assertEquals(Category.OTHER, app.store.data.value.tasks["old"]!!.category)
     }
 
     @Test

@@ -8,7 +8,14 @@ import androidx.compose.runtime.setValue
 import hu.rmz.hometodo.AppContainer
 import hu.rmz.hometodo.model.Backup
 import hu.rmz.hometodo.model.Category
+import hu.rmz.hometodo.model.DEFAULT_UNIT
 import hu.rmz.hometodo.model.HomeData
+import hu.rmz.hometodo.model.Ingredient
+import hu.rmz.hometodo.model.InvItem
+import hu.rmz.hometodo.model.Kitchen
+import hu.rmz.hometodo.model.PlanMove
+import hu.rmz.hometodo.model.Recipe
+import hu.rmz.hometodo.model.monday
 import hu.rmz.hometodo.model.Occ
 import hu.rmz.hometodo.model.Planner
 import hu.rmz.hometodo.model.RecKind
@@ -27,11 +34,21 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
 
-enum class Tab(val label: String) { TODAY("Ma"), WEEK("Hét"), SHOPPING("Bevásárlás"), TASKS("Feladatok"), STATS("Kimutatás") }
+/** A fülek; a Kimutatás a felső sávból nyílik, nincs az alsó sávban. */
+enum class Tab(val label: String) { TODAY("Ma"), WEEK("Hét"), SHOPPING("Bevásárlás"), TASKS("Feladatok"), HOME("Otthon"), STATS("Kimutatás") }
+
+/** Az Otthon fül részei (R38–R40). */
+enum class HomeSection(val label: String) { MENU("Heti menü"), RECIPES("Receptek"), INVENTORY("Leltár") }
 
 sealed interface Overlay {
     /** @param copyOf ha meg van adva, új feladat ennek a mintájára (R17). */
     data class EditTask(val id: String?, val category: Category? = null, val date: LocalDate? = null, val copyOf: String? = null) : Overlay
+    /** Egy recept megtekintése (R38). */
+    data class ViewRecipe(val id: String) : Overlay
+    /** Recept felvétele / szerkesztése; [copyOf] esetén egy meglévő mintájára. */
+    data class EditRecipe(val id: String?, val copyOf: String? = null) : Overlay
+    /** Leltári tétel felvétele ([id] null, [place] az előre kiválasztott hely) vagy szerkesztése (R39). */
+    data class EditInv(val id: String?, val place: String = "") : Overlay
     data object Settings : Overlay
     data object Conflicts : Overlay
     data object PairHost : Overlay
@@ -88,6 +105,12 @@ class AppState(
     /** A bevásárlólista szűrői (R34): a teljes állandó lista vagy csak a venni valók, és melyik üzlet. */
     var shopFull by mutableStateOf(false)
     var shopStore by mutableStateOf<ShopFilter>(ShopFilter.All)
+
+    /** Az Otthon fül választott része, és a heti menü lapozása (R38–R40). */
+    var homeSection by mutableStateOf(HomeSection.MENU)
+    var menuWeekOffset by mutableIntStateOf(0)
+    /** A leltár hely szerinti szűrője; null = minden hely. */
+    var invPlace by mutableStateOf<String?>(null)
 
     val me: String? get() = config.value.value.myMemberId
 
@@ -163,6 +186,60 @@ class AppState(
     }
 
     fun setBalanceWeeks(weeks: Int) = config.update { it.copy(balanceWeeks = weeks.coerceIn(0, 52)) }
+
+    /** Az automatikus tervezés napi kerete személyenként (R37), ezen a telefonon megjegyezve. */
+    val dailyCap: Int get() = config.value.value.dailyCapMinutes
+    fun setDailyCap(minutes: Int) = config.update { it.copy(dailyCapMinutes = minutes.coerceIn(30, 16 * 60)) }
+
+    /** Javaslat a [from]–[to] napok egyszeri teendőinek elosztására a napi kerettel (R37). */
+    fun planDays(from: LocalDate, to: LocalDate): List<PlanMove> = Planner.autoPlan(store.data.value, from, to, dailyCap, today)
+    fun applyPlan(moves: List<PlanMove>) = store.edit { applyPlan(moves) }
+
+    // ------------------------------------------------------------ receptek, leltár, menü (R38–R40)
+    fun saveRecipe(r: Recipe): Boolean {
+        var id: String? = null
+        store.edit { id = saveRecipe(r) }
+        return id != null
+    }
+    fun deleteRecipe(id: String) = store.edit { deleteRecipe(id) }
+    fun saveInv(i: InvItem): Boolean {
+        var id: String? = null
+        store.edit { id = saveInv(i) }
+        return id != null
+    }
+    fun adjustInv(i: InvItem, delta: Double) = store.edit { adjustInv(i.id, delta) }
+    fun deleteInv(id: String) = store.edit { deleteInv(id) }
+
+    /** A heti menü hétfője a lapozás szerint. */
+    val menuWeek: LocalDate get() = today.monday().plusWeeks(menuWeekOffset.toLong())
+    fun menuDays(): List<LocalDate> = (0..6L).map { menuWeek.plusDays(it) }
+
+    fun addToMenu(day: LocalDate, recipeId: String) = store.edit { addToMenu(day, recipeId) }
+    fun removeFromMenu(day: LocalDate, recipeId: String) = store.edit { removeFromMenu(day, recipeId) }
+    fun setCooked(day: LocalDate, recipeId: String, cooked: Boolean) = store.edit { setCooked(day, recipeId, cooked) }
+
+    /** A hét üres (és nem múltbeli) napjainak kitöltése a leltár alapján (R40). @return a kitöltött napok száma. */
+    fun suggestMenu(): Int {
+        val days = menuDays().filter { it >= today }
+        val plan = Kitchen.suggest(store.data.value, days)
+        if (plan.isNotEmpty()) store.edit { applyMenu(plan) }
+        return plan.size
+    }
+
+    /** A hét hátralévő menüjéhez hiányzó hozzávalók (R40). */
+    fun menuMissing(): List<Ingredient> = Kitchen.missing(store.data.value, menuDays().filter { it >= today })
+
+    /** Hiányzók felvétele a bevásárlólistára; [storeId] null = a Lidl (ha nincs, létrejön). @return a felvett tételek száma. */
+    fun addMissingToShop(items: List<Ingredient>, storeId: String? = null): Int {
+        var n = 0
+        store.edit { n = addMissingToShop(items, storeId ?: lidlStore(), me) }
+        return n
+    }
+
+    /** Leltári tétel a bevásárlólistára (a megjegyzett mennyiséggel, ennek híján 1 db), az adott üzletbe. */
+    fun invToShop(i: InvItem, storeId: String?) = store.edit {
+        if (!needShop(i.name, storeId, me)) addShop(i.name, 1.0, DEFAULT_UNIT, storeId, me)
+    }
 
     /** Bevásárlólista tétel kötelező mennyiséggel és választott üzlettel (R21, R22). */
     fun addShop(name: String, amount: Double, unit: String, storeId: String?, category: String = ""): Boolean {

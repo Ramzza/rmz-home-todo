@@ -85,6 +85,9 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
     fun put(a: Assignment, res: Boolean = false) { data = data.copy(assignments = data.assignments + (a.id to stamped(a, data.assignments[a.id], res))) }
     fun put(i: ShopItem, res: Boolean = false) { data = data.copy(shopping = data.shopping + (i.id to stamped(i, data.shopping[i.id], res))) }
     fun put(s: Store, res: Boolean = false) { data = data.copy(stores = data.stores + (s.id to stamped(s, data.stores[s.id], res))) }
+    fun put(r: Recipe, res: Boolean = false) { data = data.copy(recipes = data.recipes + (r.id to stamped(r, data.recipes[r.id], res))) }
+    fun put(i: InvItem, res: Boolean = false) { data = data.copy(inventory = data.inventory + (i.id to stamped(i, data.inventory[i.id], res))) }
+    fun put(m: MenuDay, res: Boolean = false) { data = data.copy(menu = data.menu + (m.id to stamped(m, data.menu[m.id], res))) }
 
     // --- Tagok ---
     fun addMember(name: String, color: Long, id: String = newId()): String {
@@ -145,6 +148,26 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
             n++
         }
         return n
+    }
+
+    /**
+     * Az automatikus tervezés javaslatának alkalmazása (R37): az egyszeri feladat új napra és/vagy felelőshöz kerül.
+     * Az eredeti határidő a [TaskDef.carriedFrom] mezőben marad; a régi napra szóló átosztás a feladat felelősébe olvad.
+     */
+    fun applyPlan(moves: List<PlanMove>) {
+        for (m in moves) {
+            val t = data.tasks[m.taskId]?.takeIf { !it.deleted && it.repeat.type == RepeatType.ONCE } ?: continue
+            val from = Planner.startDate(t.repeat)
+            if (from != m.from) continue // azóta módosult
+            put(
+                t.copy(
+                    repeat = t.repeat.copy(start = m.to.toString()),
+                    carriedFrom = if (m.to != from) t.carriedFrom ?: from.toString() else t.carriedFrom,
+                    assigneeId = m.assigneeId,
+                ),
+            )
+            data.assignments[occKey(t.id, from.toString())]?.takeIf { !it.deleted }?.let { put(it.copy(deleted = true)) }
+        }
     }
 
     // --- Alkalmak (R6, R7, R20) ---
@@ -323,6 +346,96 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
         data.liveShopping.filter { it.storeId == id }.forEach { put(it.copy(storeId = null)) }
     }
 
+    // --- Receptek (R38) ---
+    fun saveRecipe(r: Recipe): String? {
+        val n = r.name.trim()
+        if (n.isEmpty()) return null
+        put(r.copy(name = n, servings = r.servings.coerceIn(1, 99), minutes = r.minutes.coerceIn(0, 24 * 60), steps = r.steps.trim(), link = r.link.trim()))
+        return r.id
+    }
+
+    fun deleteRecipe(id: String) {
+        val r = data.recipes[id] ?: return
+        put(r.copy(deleted = true))
+    }
+
+    // --- Leltár (R39) ---
+    fun saveInv(i: InvItem): String? {
+        val n = i.name.trim().replace(Regex("\\s+"), " ")
+        if (n.isEmpty() || (i.amount != null && (i.amount < 0 || i.amount.isInfinite() || i.amount.isNaN()))) return null
+        val next = i.copy(name = n, place = i.place.trim(), unit = if (i.amount == null) "" else Kitchen.unit(i.unit), notes = i.notes.trim())
+        if (data.inventory[i.id] != next) put(next)
+        return i.id
+    }
+
+    /** Mennyiség növelése / csökkentése (0 alá nem megy); meg nem számolt tételnél nem hat. */
+    fun adjustInv(id: String, delta: Double) {
+        val i = data.inventory[id]?.takeIf { !it.deleted } ?: return
+        val a = i.amount ?: return
+        val next = maxOf(0.0, Math.round((a + delta) * 1000) / 1000.0)
+        if (next != a) put(i.copy(amount = next))
+    }
+
+    fun deleteInv(id: String) {
+        val i = data.inventory[id] ?: return
+        put(i.copy(deleted = true))
+    }
+
+    // --- Heti menü (R40) ---
+    private fun menuDay(day: LocalDate): MenuDay = data.menu[day.toString()]?.takeIf { !it.deleted } ?: MenuDay(day.toString())
+
+    private fun putMenu(old: MenuDay, next: MenuDay) {
+        if (next.recipeIds == old.recipeIds && next.cooked == old.cooked && data.menu[old.id]?.deleted != true) return
+        put(next.copy(deleted = false, vv = data.menu[old.id]?.vv ?: emptyMap(), alt = data.menu[old.id]?.alt))
+    }
+
+    fun addToMenu(day: LocalDate, recipeId: String) {
+        if (data.recipe(recipeId) == null) return
+        val m = menuDay(day)
+        if (recipeId !in m.recipeIds) putMenu(m, m.copy(recipeIds = m.recipeIds + recipeId))
+    }
+
+    /** Recept levétele a napról; ha már elkészült, a leltár nem változik. */
+    fun removeFromMenu(day: LocalDate, recipeId: String) {
+        val m = menuDay(day)
+        if (recipeId in m.recipeIds) putMenu(m, m.copy(recipeIds = m.recipeIds - recipeId, cooked = m.cooked - recipeId))
+    }
+
+    /** A javasolt receptek felvétele a menübe (R40). */
+    fun applyMenu(plan: Map<LocalDate, String>) = plan.forEach { (d, r) -> addToMenu(d, r) }
+
+    /**
+     * Elkészült-e a recept azon a napon (R40). Elkészültnek jelölve a hozzávalói levonódnak a leltárból,
+     * visszavonáskor visszakerülnek.
+     */
+    fun setCooked(day: LocalDate, recipeId: String, cooked: Boolean) {
+        val r = data.recipe(recipeId) ?: return
+        val m = menuDay(day)
+        if (recipeId !in m.recipeIds || (recipeId in m.cooked) == cooked) return
+        putMenu(m, m.copy(cooked = if (cooked) m.cooked + recipeId else m.cooked - recipeId))
+        Kitchen.consume(data.liveInventory, r, if (cooked) -1 else 1).forEach { put(it) }
+    }
+
+    /**
+     * Hiányzó hozzávalók a bevásárlólistára, a megadott üzletbe (R40). A konyhai mértékben (pl. evőkanál) megadott vagy
+     * mennyiség nélküli hozzávaló a már ismert tétel megjegyzett mennyiségével, ennek híján 1 db-ként kerül fel.
+     * A kategória a más üzletben már meglévő azonos nevű tételé. @return a felvett tételek száma.
+     */
+    fun addMissingToShop(items: List<Ingredient>, storeId: String?, byId: String?): Int {
+        var n = 0
+        for (ing in items) {
+            val shoppable = ing.amount != null && Kitchen.unit(ing.unit) !in Kitchen.KitchenUnits
+            if (!shoppable && needShop(ing.name, storeId, byId)) { n++; continue }
+            val category = data.liveShopping.firstOrNull { shopNameKey(it.name) == shopNameKey(ing.name) }?.section ?: ""
+            val amount = if (shoppable) Math.ceil(ing.amount!! * 100) / 100 else 1.0
+            if (addShop(ing.name, amount, if (shoppable) Kitchen.unit(ing.unit) else DEFAULT_UNIT, storeId, byId, category) != null) n++
+        }
+        return n
+    }
+
+    /** A „Lidl” üzlet azonosítója; ha nincs ilyen, létrejön (R40). */
+    fun lidlStore(): String = data.liveStores.firstOrNull { shopNameKey(it.name) == "lidl" }?.id ?: addStore("Lidl")!!
+
     // --- Ütközések (R19) ---
     /**
      * Ütközés feloldása: [useOther] esetén a másik verzió, különben a jelenlegi marad meg.
@@ -340,6 +453,9 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
             RecKind.ASSIGNMENT -> pick(data.assignments[id])?.let { put(it, res = true) }
             RecKind.COMPLETION -> pick(data.completions[id])?.let { put(it, res = true) }
             RecKind.STORE -> pick(data.stores[id])?.let { put(it, res = true) }
+            RecKind.RECIPE -> pick(data.recipes[id])?.let { put(it, res = true) }
+            RecKind.INVENTORY -> pick(data.inventory[id])?.let { put(it, res = true) }
+            RecKind.MENU -> pick(data.menu[id])?.let { put(it, res = true) }
         }
     }
 }

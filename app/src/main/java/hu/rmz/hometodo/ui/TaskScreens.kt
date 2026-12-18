@@ -100,8 +100,8 @@ fun TasksScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
             EmptyHint(if (app.query.isNotBlank()) "Nincs találat: „${app.query.trim()}”" else "Még nincs feladat. Vegyél fel egyet a + gombbal.")
         }
         if (byCategory) {
-            for (cat in Category.entries) {
-                val list = sortTasks(tasks.filter { it.category == cat }, sort, data, today)
+            for (cat in Category.selectable) {
+                val list = sortTasks(tasks.filter { it.category.shown == cat }, sort, data, today)
                 if (list.isEmpty()) continue
                 item(key = "h:$cat") { SectionTitle("${cat.emoji} ${cat.label}", "${list.size} db", Modifier.testTag("catGroup:${cat.name}")) }
                 items(list, key = { it.id }) { TaskRow(app, data, it, due = due(it)) }
@@ -177,7 +177,7 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
     val src = existing ?: overlay.copyOf?.let { data.tasks[it] }
     val today = app.today
     var title by remember { mutableStateOf(src?.title ?: "") }
-    var category by remember { mutableStateOf(src?.category ?: overlay.category ?: Category.CHORE) }
+    var category by remember { mutableStateOf(src?.category?.shown ?: overlay.category ?: Category.DEFAULT) }
     var assignee by remember { mutableStateOf(if (src != null) src.assigneeId else app.me) }
     var minutes by remember { mutableStateOf((src?.minutes ?: 15).toString()) }
     var priority by remember { mutableStateOf(src?.prio ?: PRIORITY_DEFAULT) }
@@ -246,7 +246,7 @@ fun TaskEditor(app: AppState, data: HomeData, overlay: Overlay.EditTask) {
             )
             Label("Kategória")
             ChipRow {
-                Category.entries.forEach { c -> FilterChip(selected = category == c, onClick = { category = c }, label = { Text("${c.emoji} ${c.label}") }, modifier = Modifier.testTag("cat:${c.name}")) }
+                Category.selectable.forEach { c -> FilterChip(selected = category == c, onClick = { category = c }, label = { Text("${c.emoji} ${c.label}") }, modifier = Modifier.testTag("cat:${c.name}")) }
             }
             if (category == Category.SHOPPING) {
                 Label("Melyik üzlet?")
