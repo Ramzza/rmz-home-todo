@@ -2,6 +2,8 @@ package hu.rmz.hometodo.data
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import hu.rmz.hometodo.model.OccGroup
+import hu.rmz.hometodo.model.OccSort
 import hu.rmz.hometodo.model.TaskSort
 import hu.rmz.hometodo.model.newId
 import hu.rmz.hometodo.sync.Crypto
@@ -49,6 +51,9 @@ data class LocalConfig(
     val calendarReminder: Int = 60,
     /** Az automatikus tervezés napi kerete személyenként percben (R37). */
     val dailyCapMinutes: Int = 180,
+    /** A napi és heti nézet csoportosítása és rendezése (R41). */
+    val occGroup: OccGroup = OccGroup.CATEGORY,
+    val occSort: OccSort = OccSort.PRIORITY,
 )
 
 /** A háztartás kulcsának védelme. */

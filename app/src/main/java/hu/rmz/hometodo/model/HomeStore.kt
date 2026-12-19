@@ -3,6 +3,7 @@ package hu.rmz.hometodo.model
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -126,6 +127,8 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
     /**
      * A határidőig el nem végzett egyszeri feladatok átkerülnek a [today] napra (R29); az eredeti határidő
      * a [TaskDef.carriedFrom] mezőben marad. Ha az alkalmat valakire átosztották, az átkerül a feladat felelősének.
+     * Minden nappal, amennyivel tolódik, egy szinttel fontosabb lesz (legfeljebb 1-es). A napok száma számít, nem az,
+     * hányszor nyitották meg közben az alkalmazást, így a ritkábban megnyitott telefon is ugyanazt a prioritást írja.
      * Két telefon ugyanazt az eredményt írja, így ez nem okoz ütközést. @return az áthelyezett feladatok száma.
      */
     fun carryOverOnce(today: LocalDate): Int {
@@ -141,6 +144,7 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
                 t.copy(
                     repeat = t.repeat.copy(start = today.toString()),
                     carriedFrom = t.carriedFrom ?: due.toString(),
+                    priority = maxOf(PRIORITY_HIGHEST.toLong(), t.prio - ChronoUnit.DAYS.between(due, today)).toInt(),
                     assigneeId = if (a != null) data.member(a.assigneeId)?.id else t.assigneeId,
                 ),
             )
@@ -152,7 +156,7 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
 
     /**
      * Az automatikus tervezés javaslatának alkalmazása (R37): az egyszeri feladat új napra és/vagy felelőshöz kerül.
-     * Az eredeti határidő a [TaskDef.carriedFrom] mezőben marad; a régi napra szóló átosztás a feladat felelősébe olvad.
+     * Az eredeti határidő a [TaskDef.carriedFrom] mezőben marad (ha oda kerül vissza, törlődik); a régi napra szóló átosztás a feladat felelősébe olvad.
      */
     fun applyPlan(moves: List<PlanMove>) {
         for (m in moves) {
@@ -162,7 +166,7 @@ class Tx(var data: HomeData, private val clock: HybridClock, val now: () -> Long
             put(
                 t.copy(
                     repeat = t.repeat.copy(start = m.to.toString()),
-                    carriedFrom = if (m.to != from) t.carriedFrom ?: from.toString() else t.carriedFrom,
+                    carriedFrom = (if (m.to != from) t.carriedFrom ?: from.toString() else t.carriedFrom).takeIf { it != m.to.toString() },
                     assigneeId = m.assigneeId,
                 ),
             )

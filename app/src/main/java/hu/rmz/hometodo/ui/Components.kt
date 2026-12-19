@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +26,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -32,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -82,22 +85,36 @@ fun MemberBadge(m: Member?, size: Int = 28) {
             m?.name?.firstOrNull()?.uppercase() ?: "?",
             color = if (m != null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = (size * 0.5).sp,
+            lineHeight = (size * 0.6).sp,
             fontWeight = FontWeight.Bold,
         )
     }
 }
 
 @Composable
-fun SectionTitle(text: String, trailing: String? = null, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+fun SectionTitle(text: String, trailing: String? = null, modifier: Modifier = Modifier, compact: Boolean = false) {
+    Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (compact) 8.dp else 18.dp, bottom = if (compact) 0.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
         if (trailing != null) Text(trailing, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
+/** Csoport címe egy napon belül (R41). */
 @Composable
-fun EmptyHint(text: String) {
-    Text(text, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+fun GroupTitle(text: String, compact: Boolean, modifier: Modifier = Modifier) {
+    Text(
+        text, modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (compact) 2.dp else 8.dp),
+        style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** Egy teendő sorának legkisebb magassága tömör nézetben (R32); a rendes sor a jelölőnégyzet miatt legalább 48 dp. */
+val COMPACT_ROW = 32.dp
+
+@Composable
+fun EmptyHint(text: String, compact: Boolean = false) {
+    Text(text, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 2.dp else 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 }
 
 /** Egy alkalom sora: egy érintéssel kipipálható (R6). */
@@ -106,15 +123,21 @@ fun OccRow(app: AppState, o: Occ, data: HomeData, showDate: Boolean = false, dim
     val assignee = data.member(o.assigneeId)
     val compact = app.compact
     Row(
-        Modifier.fillMaxWidth().clickable { app.sheet = o }.alpha(if (dim && !o.done) 0.65f else 1f).padding(start = 4.dp, end = 16.dp, top = 2.dp, bottom = 2.dp)
+        Modifier.fillMaxWidth().clickable { app.sheet = o }.alpha(if (dim && !o.done) 0.65f else 1f).heightIn(min = if (compact) COMPACT_ROW else 0.dp).padding(start = 4.dp, end = 16.dp, top = if (compact) 0.dp else 2.dp, bottom = if (compact) 0.dp else 2.dp)
             .testTag("occ:${o.task.title}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = o.done, onCheckedChange = { app.toggle(o) }, modifier = Modifier.testTag("check:${o.task.title}"))
-        Column(Modifier.weight(1f).padding(vertical = if (compact) 2.dp else 6.dp)) {
+        // Tömör nézetben a jelölőnégyzet nem kap 48 dp-s érintési magasságot, különben a sor sem lehetne alacsonyabb (R32).
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides if (compact) 0.dp else LocalMinimumInteractiveComponentSize.current) {
+            Checkbox(
+                checked = o.done, onCheckedChange = { app.toggle(o) },
+                modifier = Modifier.then(if (compact) Modifier.size(48.dp, COMPACT_ROW) else Modifier).testTag("check:${o.task.title}"),
+            )
+        }
+        Column(Modifier.weight(1f).padding(vertical = if (compact) 0.dp else 6.dp)) {
             Text(
                 o.task.title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                 textDecoration = if (o.closed) TextDecoration.LineThrough else null,
                 color = when {
                     o.closed -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -144,7 +167,7 @@ fun OccRow(app: AppState, o: Occ, data: HomeData, showDate: Boolean = false, dim
                 Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        MemberBadge(assignee)
+        MemberBadge(assignee, if (compact) 20 else 28)
     }
 }
 
@@ -277,7 +300,7 @@ fun OccSheet(app: AppState, data: HomeData) {
             )
             if (o.task.notes.isNotBlank()) Text(o.task.notes, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
             o.task.carriedFrom?.takeIf { o.task.repeat.type == RepeatType.ONCE }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let {
-                Text("Eredeti határidő: ${Hu.short(it)} (áthelyezve)", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text("Eredeti határidő: ${Hu.short(it)} (áthelyezve)", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = if (it < app.today) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (o.task.category == Category.SHOPPING) {
                 // A feladat üzletének nyitott tételei (R9).

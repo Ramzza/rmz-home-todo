@@ -191,7 +191,7 @@ class TaskSortTest {
 class CategoryTest {
     @Test
     fun onlyShoppingChoreAndTodoAreSelectableTodoIsDefault() {
-        assertEquals(listOf(Category.SHOPPING, Category.CHORE, Category.OTHER), Category.selectable)
+        assertEquals(listOf(Category.OTHER, Category.SHOPPING, Category.CHORE), Category.selectable)
         assertEquals(Category.OTHER, Category.DEFAULT)
         assertEquals("Teendő", Category.OTHER.label)
         assertEquals("📋", Category.OTHER.emoji)

@@ -9,12 +9,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,7 +27,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -48,6 +44,7 @@ import hu.rmz.hometodo.ui.ConflictsScreen
 import hu.rmz.hometodo.ui.StatsScreen
 import hu.rmz.hometodo.ui.AppIcons
 import hu.rmz.hometodo.ui.AppState
+import hu.rmz.hometodo.ui.AutoPlanAction
 import hu.rmz.hometodo.ui.CalendarDialog
 import hu.rmz.hometodo.ui.HomeTheme
 import hu.rmz.hometodo.ui.HomeSection
@@ -126,7 +123,6 @@ fun AppRoot(app: AppState) {
     val ctx = LocalContext.current
     val data by app.store.data.collectAsState()
     val cfg by app.config.value.collectAsState()
-    val status by app.sync.status.collectAsState()
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -205,7 +201,7 @@ fun AppRoot(app: AppState) {
         Overlay.Conflicts -> ConflictsScreen(app, data)
         Overlay.PairHost -> PairHostScreen(app)
         Overlay.PairJoin -> PairJoinScreen(app, data)
-        null -> MainScaffold(app, data, syncing = status.busy)
+        null -> MainScaffold(app, data)
     }
     if (overlay == null) {
         OccSheet(app, data)
@@ -230,7 +226,7 @@ private fun SearchBar(app: AppState) {
 }
 
 @Composable
-private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, syncing: Boolean) {
+private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData) {
     val title = when (app.tab) {
         Tab.TODAY -> "Ma"
         Tab.WEEK -> "Heti terv"
@@ -249,6 +245,8 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
         topBar = {
             Column {
             AppBar(title2, subtitle) {
+                // Szinkronizálni a Beállításokból lehet; a fejlécben a tervezés van (R37).
+                if (app.tab == Tab.TODAY || app.tab == Tab.WEEK) AutoPlanAction(app)
                 if (searchable) IconButton(onClick = { if (app.searching) app.closeSearch() else app.searching = true }, modifier = Modifier.testTag("search")) {
                     Icon(AppIcons.Search, "Keresés")
                 }
@@ -258,12 +256,6 @@ private fun MainScaffold(app: AppState, data: hu.rmz.hometodo.model.HomeData, sy
                 // A kimutatás a felső sávból nyílik (R20); az alsó sávban az Otthon fül van a helyén.
                 IconButton(onClick = { app.tab = if (app.tab == Tab.STATS) Tab.TODAY else Tab.STATS }, modifier = Modifier.testTag("stats")) {
                     Icon(AppIcons.Stats, "Kimutatás")
-                }
-                IconButton(onClick = { app.sync.syncNow() }) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (syncing) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        else Icon(AppIcons.Sync, "Szinkronizálás")
-                    }
                 }
                 IconButton(onClick = { app.open(Overlay.Settings) }, modifier = Modifier.testTag("settings")) { Icon(AppIcons.Settings, "Beállítások") }
             }

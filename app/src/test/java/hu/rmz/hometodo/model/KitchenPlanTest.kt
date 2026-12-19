@@ -72,7 +72,7 @@ class AutoPlanTest {
     }
 
     @Test
-    fun neverMovesEarlierNorTouchesDoneOrPastTasks() {
+    fun doneAndPastTasksStayAndAFullDayGetsNothing() {
         val s = household()
         s.task("szerda1", 150, wed, "anna")
         s.task("szerda2", 150, wed, "anna")
@@ -104,6 +104,59 @@ class AutoPlanTest {
         s.edit { applyPlan(listOf(m)) }
         assertEquals("bela", s.data.value.tasks["y"]!!.assigneeId)
         assertTrue(s.data.value.assignments[occKey("y", tue.toString())]!!.deleted)
+    }
+
+    /** Napi 4 órával tervezve, majd a keretet 6 órára növelve az extra 2 órára visszajönnek a teendők. */
+    @Test
+    fun raisingTheCapBringsTasksForward() {
+        val s = household()
+        for (i in 1..4) s.task("t$i", 120, tue, "anna")
+        s.edit { applyPlan(s.plan(tue, tue, cap = 240)) }
+        fun start(id: String) = s.data.value.tasks[id]!!.repeat.start
+        assertEquals(listOf(tue, tue, wed, wed).map { it.toString() }, (1..4).map { start("t$it") })
+        val moves = s.plan(tue, tue, cap = 360)
+        assertEquals(listOf(PlanMove("t3", "t3", wed, tue, "anna", 120)), moves)
+        s.edit { applyPlan(moves) }
+        // visszakerült az eredeti határidejére, így már nem „áthozott”
+        assertNull(s.data.value.tasks["t3"]!!.carriedFrom)
+        assertEquals(tue.toString(), s.data.value.tasks["t4"]!!.carriedFrom)
+        assertTrue(s.plan(tue, tue, cap = 360).isEmpty())
+    }
+
+    @Test
+    fun freeTimeIsFilledByPriorityWithoutExceedingTheCapOrDisplacingTheDaysOwnTasks() {
+        val s = household()
+        s.task("mai", 60, tue, "anna", prio = 5)
+        s.task("raer", 60, wed, "anna", prio = 4)
+        s.task("hosszu", 150, wed, "anna", prio = 1)
+        s.task("fontos", 60, thu, "anna", prio = 2)
+        s.task("becsles nelkul", 0, wed, "anna", prio = 1)
+        s.task("tavoli", 10, tue.plusDays(61), "anna", prio = 1)
+        s.task("napi", 10, wed, "anna", prio = 1, type = RepeatType.DAILY)
+        s.task("beláé", 200, wed, "bela")
+        val moves = s.plan(tue, tue, cap = 130)
+        // 60 + 60 = 120; a hosszú nem fér, a következő 60 perces már túllépné a keretet
+        assertEquals(listOf("fontos" to tue), moves.map { it.taskId to it.to })
+        s.edit { applyPlan(moves) }
+        val t = s.data.value.tasks["fontos"]!!
+        assertEquals(listOf(tue.toString(), thu.toString()), listOf(t.repeat.start, t.carriedFrom))
+    }
+
+    @Test
+    fun weekIsFilledDayByDayAndUnassignedTasksGoToWhoeverHasTime() {
+        val s = household()
+        s.task("a", 60, wed, "anna")
+        s.task("b", 60, thu, "anna")
+        s.task("bela napi", 60, tue, "bela", type = RepeatType.DAILY)
+        s.task("barkie", 60, thu.plusDays(3), null)
+        val moves = s.plan(tue, thu, cap = 60)
+        // az „a” előrehozása helyet ad szerdán a „b”-nek, az pedig csütörtökön a kiosztatlannak
+        assertEquals(
+            listOf(Triple("a", tue, "anna"), Triple("b", wed, "anna"), Triple("barkie", thu, "anna")),
+            moves.map { Triple(it.taskId, it.to, it.assigneeId) },
+        )
+        s.edit { applyPlan(moves) }
+        assertTrue(s.plan(tue, thu, cap = 60).isEmpty())
     }
 
     @Test

@@ -122,7 +122,7 @@ fun SettingsScreen(app: AppState, data: HomeData, onExport: () -> Unit, onImport
                         FilterChip(selected = cfg.dailyCapMinutes == m, onClick = { app.setDailyCap(m) }, label = { Text(Hu.minutes(m)) }, modifier = Modifier.testTag("cap:$m"))
                     }
                 }
-                Small("A Ma és a Hét nézet „tervezése” gombja az ismétlődő teendőket a helyükön hagyja, az egyszerieket pedig későbbre tolja (a kiosztatlanokat ki is osztja), hogy senkinek ne legyen egy napon ennél több teendője.")
+                Small("A Ma és a Hét nézet fejlécében a tervezés gomb (csillagok) az ismétlődő teendőket a helyükön hagyja. Az egyszerieket későbbre tolja, ha egy napon ennél több lenne, és előrehozza, ha marad szabad idő; a kiosztatlanokat ki is osztja.")
             }
             Section("Üzletek a bevásárlólistához") {
                 for (s in data.liveStores) {

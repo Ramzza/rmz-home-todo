@@ -3,10 +3,15 @@ package hu.rmz.hometodo.ui
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -17,6 +22,9 @@ import hu.rmz.hometodo.AppRoot
 import hu.rmz.hometodo.data.PlainKeyProtector
 import hu.rmz.hometodo.model.InvItem
 import hu.rmz.hometodo.model.Kitchen
+import hu.rmz.hometodo.model.OccGroup
+import hu.rmz.hometodo.model.OccSort
+import hu.rmz.hometodo.model.Planner
 import hu.rmz.hometodo.model.Recipe
 import hu.rmz.hometodo.model.Repeat
 import hu.rmz.hometodo.model.RepeatType
@@ -79,8 +87,8 @@ class HomeFlowTest {
             saveTask(TaskDef("a", "Ablakpucolás", assigneeId = anna, minutes = 120, repeat = Repeat(RepeatType.ONCE, today.toString()), priority = 1))
             saveTask(TaskDef("b", "Szekrény rendezése", assigneeId = anna, minutes = 90, repeat = Repeat(RepeatType.ONCE, today.toString())))
         }
-        rule.onNodeWithTag("autoPlanDay").assert(hasText("max 3 óra/fő", substring = true))
         tapTag("autoPlanDay")
+        rule.onNodeWithText("Napi keret: 3 óra/fő", substring = true).assertIsDisplayed()
         // Anna mai ismétlődő teendője (mosogatás, 15 perc) marad; a kevésbé fontos egyszeri holnapra kerül
         rule.onNodeWithTag("move:Szekrény rendezése").assertIsDisplayed()
         assertEquals(today.toString(), task("Szekrény rendezése").repeat.start) // jóváhagyás előtt nem változik
@@ -88,6 +96,63 @@ class HomeFlowTest {
         assertEquals(today.plusDays(1).toString(), task("Szekrény rendezése").repeat.start)
         assertEquals(today.toString(), task("Ablakpucolás").repeat.start)
         assertEquals(RepeatType.DAILY, task("Mosogatás / mosogatógép").repeat.type)
+    }
+
+    /** Több szabad idő: a későbbi egyszeri teendők előre jönnek; ami ki van véve a javaslatból, marad. */
+    @Test
+    fun planBringsLaterTasksForwardExceptTheUnticked() {
+        app.store.edit {
+            saveTask(TaskDef("a", "Ablakpucolás", assigneeId = anna, minutes = 60, repeat = Repeat(RepeatType.ONCE, today.plusDays(3).toString())))
+            saveTask(TaskDef("b", "Fogorvos", assigneeId = anna, minutes = 30, repeat = Repeat(RepeatType.ONCE, today.plusDays(5).toString())))
+        }
+        tapTag("autoPlanDay")
+        rule.onNodeWithTag("move:Ablakpucolás").assertIsDisplayed()
+        tapTag("move:Fogorvos")
+        tapTag("applyPlan")
+        assertEquals(today.toString(), task("Ablakpucolás").repeat.start)
+        assertEquals(today.plusDays(5).toString(), task("Fogorvos").repeat.start)
+    }
+
+    /** A tervezés a fejlécben van, a szinkronizálás nem; múltbeli napra és más fülön nincs tervezés. */
+    @Test
+    fun headerHasPlanningInsteadOfSync() {
+        rule.onNodeWithContentDescription("Nap tervezése").assertIsEnabled()
+        rule.onNodeWithContentDescription("Szinkronizálás").assertDoesNotExist()
+        tapTag("dayPrev")
+        rule.onNodeWithTag("autoPlanDay").assertIsNotEnabled()
+        tapTag("tab:WEEK")
+        rule.onNodeWithContentDescription("Hét tervezése").assertIsEnabled()
+        tapTag("tab:TASKS")
+        rule.onNodeWithTag("autoPlanDay").assertDoesNotExist()
+        rule.onNodeWithTag("autoPlanWeek").assertDoesNotExist()
+    }
+
+    /** R41: alapból kategóriák szerint, a menüből átállítható, és megmarad. */
+    @Test
+    fun dayViewGroupingAndSortingCanBeChanged() {
+        rule.onNodeWithTag("occGroup:Ma:🧹 Házimunka").assertIsDisplayed()
+        tapTag("arrange")
+        tapTag("occGroupBy:DURATION")
+        tapTag("occSortBy:DURATION")
+        assertEquals(listOf(OccGroup.DURATION, OccSort.DURATION), app.config.value.value.let { listOf(it.occGroup, it.occSort) })
+        rule.onNodeWithTag("occGroup:Ma:🧹 Házimunka").assertDoesNotExist()
+        rule.onNodeWithTag("occGroup:Ma:Legfeljebb 15 perc").assertExists()
+    }
+
+    /** R41: a kész teendő a Ma lista legvégére kerül, a többi rész (pl. a heti teendők) után. */
+    @Test
+    fun doneTaskMovesBelowEveryOtherSection() {
+        val title = "Mosogatás / mosogatógép"
+        tapTag("compact") // így minden rész kifér a képernyőre
+        fun top(tag: String) = rule.onNodeWithTag(tag).getUnclippedBoundsInRoot().top
+        assertTrue(top("occ:$title") < top("occ:Porszívózás"))
+        tapTag("check:$title")
+        assertTrue(top("occ:$title") > top("occ:Porszívózás"))
+        rule.onNodeWithText(Planner.DONE_TITLE).assertIsDisplayed()
+        rule.onNodeWithText("Mára nincs több teendő. 🎉").assertIsDisplayed()
+        tapTag("check:$title")
+        rule.onNodeWithText(Planner.DONE_TITLE).assertDoesNotExist()
+        assertTrue(top("occ:$title") < top("occ:Porszívózás"))
     }
 
     @Test
@@ -102,8 +167,8 @@ class HomeFlowTest {
             saveTask(TaskDef("y", "Csempézés", assigneeId = anna, minutes = 45, repeat = Repeat(RepeatType.ONCE, today.toString())))
         }
         tapTag("tab:WEEK")
-        rule.onNodeWithTag("autoPlanWeek").assert(hasText("max 1 óra/fő", substring = true))
         tapTag("autoPlanWeek")
+        rule.onNodeWithText("Napi keret: 1 óra/fő", substring = true).assertIsDisplayed()
         tapTag("applyPlan")
         // kedden Annának 15 perc mosogatása van: 15 + 45 belefér az 1 órába, a második 45 perc már nem;
         // szerdán locsolás is van (15 + 10 + 45 > 60), így csütörtökre kerül
