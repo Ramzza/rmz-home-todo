@@ -169,9 +169,38 @@ object Planner {
         )
     }
 
-    fun sortOccs(list: List<Occ>, data: HomeData): List<Occ> = list.sortedWith(
-        compareBy<Occ>({ it.closed }, { it.date }, { it.task.prio }, { data.member(it.assigneeId)?.name?.lowercase() ?: "￿" }, { it.task.title.lowercase() }),
-    )
+    /**
+     * Alkalmak rendezése a választott szempont szerint (R41); a lezártak mindig a végén. Egyezésnél a fontosabb,
+     * majd a rövidebb, majd a korábbi van elöl, utána a felelős és a cím dönt.
+     */
+    fun sortOccs(list: List<Occ>, data: HomeData, sort: OccSort = OccSort.PRIORITY): List<Occ> {
+        val first: (Occ) -> Int = when (sort) {
+            OccSort.PRIORITY -> { o -> o.task.prio }
+            OccSort.DURATION -> { o -> o.minutes }
+            OccSort.CATEGORY -> { o -> Category.selectable.indexOf(o.task.category.shown) }
+        }
+        return list.sortedWith(
+            compareBy<Occ>(
+                { it.closed }, first, { it.task.prio }, { it.minutes }, { it.date },
+                { data.member(it.assigneeId)?.name?.lowercase() ?: "￿" }, { it.task.title.lowercase() },
+            ),
+        )
+    }
+
+    /** Alkalmak a választott csoportokban és sorrendben (R41); üres csoport nincs. Csoportosítás nélkül egyetlen, cím nélküli csoport. */
+    fun groupOccs(list: List<Occ>, data: HomeData, group: OccGroup, sort: OccSort): List<OccBlock> {
+        val sorted = sortOccs(list, data, sort)
+        fun <K> by(keys: List<K>, title: (K) -> String, key: (Occ) -> K): List<OccBlock> {
+            val map = sorted.groupBy(key)
+            return keys.mapNotNull { k -> map[k]?.let { OccBlock(title(k), it) } }
+        }
+        return when (group) {
+            OccGroup.NONE -> if (sorted.isEmpty()) emptyList() else listOf(OccBlock(null, sorted))
+            OccGroup.CATEGORY -> by(Category.selectable, { "${it.emoji} ${it.label}" }) { it.task.category.shown }
+            OccGroup.PRIORITY -> by((PRIORITY_HIGHEST..PRIORITY_LOWEST).toList(), { "$it. prioritás" }) { it.task.prio }
+            OccGroup.DURATION -> by(DurationBand.entries, { it.label }) { DurationBand.of(it.minutes) }
+        }
+    }
 
     /** Személyenkénti összesítés; az utolsó elem a „Bárki” vödör (R5). A kihagyott alkalmak nem számítanak (R24). */
     fun summarize(occs: List<Occ>, members: List<Member>): List<Load> {
@@ -214,11 +243,14 @@ object Planner {
     /**
      * Automatikus tervezés (R37): az ismétlődő teendők a helyükön maradnak, a [from]–[to] napokra eső, még nem kész
      * egyszeri teendők pedig úgy tolódnak későbbre, hogy senkinek ne legyen egy napon [cap] percnél több teendője.
+     * Ha utána egy napon marad szabad keret, a későbbi egyszeri teendők közül kerül oda előre, amennyi belefér.
      *
      * - A nap terhelésébe a személyre szóló, nem kihagyott dátumhoz kötött alkalmak számítanak (az elvégzettek is);
      *   a kiosztatlan ismétlődők és a „heti 1×” teendők nem.
      * - Napon belül a fontosabb (prioritás), majd a régebbi határidejű, majd a hosszabb teendő marad elöl.
-     * - Egy teendő csak későbbre kerül, korábbra soha; a [to] utáni napokra is tolódhat, legfeljebb [horizonDays] napig.
+     * - A [to] utáni napokra is tolódhat, és onnan is előrehozható teendő, legfeljebb [horizonDays] napról.
+     * - Előre csak az kerül, ami a szabad keretbe teljesen belefér (a nap saját teendőit nem szorítja ki), ugyanebben a
+     *   fontossági sorrendben; a becsült idő nélküli teendő marad a napján, mert nem lehet tudni, belefér-e.
      * - A kiosztatlan („Bárki”) egyszeri teendőt annak adja, akinek azon a napon belefér (a kevésbé terhelt elöl).
      * - Ha a teendő egymagában is hosszabb a keretnél, az első olyan napra kerül, amikor a felelősének még nincs teendője.
      * @return csak a változások (új nap vagy új felelős).
@@ -228,11 +260,15 @@ object Planner {
         if (members.isEmpty() || cap <= 0) return emptyList()
         val start = maxOf(from, today)
         if (to < start) return emptyList()
-        val candidates = data.liveTasks
-            .filter { it.repeat.type == RepeatType.ONCE && startDate(it.repeat) <= to }
+        val open = data.liveTasks
+            .filter { it.repeat.type == RepeatType.ONCE && startDate(it.repeat) <= to.plusDays(horizonDays) }
             .map { occ(data, it, OccKind.DATED, startDate(it.repeat)) }
             .filter { !it.done && it.date!! >= start }
-        if (candidates.isEmpty()) return emptyList()
+            .sortedWith(
+                compareBy<Occ>({ it.task.prio }, { it.task.carriedFrom ?: it.date.toString() }, { -it.minutes }, { it.task.title.lowercase() }, { it.task.id }),
+            )
+        if (open.isEmpty()) return emptyList()
+        val candidates = open.filter { it.date!! <= to }
         val moving = candidates.map { it.task.id }.toSet()
         val load = HashMap<Pair<String, LocalDate>, Int>()
         val counted = HashSet<LocalDate>()
@@ -245,11 +281,10 @@ object Planner {
             }
             return load[m to d] ?: 0
         }
-        val out = ArrayList<PlanMove>()
-        val order = candidates.sortedWith(
-            compareBy<Occ>({ it.task.prio }, { it.task.carriedFrom ?: it.date.toString() }, { -it.minutes }, { it.task.title.lowercase() }, { it.task.id }),
-        )
-        for (o in order) {
+        /** Hová és kihez kerül a teendő; ami nincs benne, az a helyén marad. */
+        val placed = HashMap<String, Pair<LocalDate, String>>()
+        // 1. Ami nem fér bele a napjába, későbbre tolódik.
+        for (o in candidates) {
             val orig = o.date!!
             val who = o.assigneeId
             var d = orig
@@ -263,7 +298,30 @@ object Planner {
             }
             if (pick == null) continue // a horizonton belül sehol nem fér el: marad
             load.merge(pick to d, o.minutes, Int::plus)
-            if (d != orig || pick != who) out += PlanMove(o.task.id, o.task.title, orig, d, pick, o.minutes)
+            placed[o.task.id] = d to pick
+        }
+        // 2. A szabadon maradt keretbe későbbi teendők jönnek előre; a napok sorrendjében, mert az előrehozás a későbbi napon helyet szabadít fel.
+        var day = start
+        while (day <= to) {
+            for (o in open) {
+                val at = placed[o.task.id]
+                val current = at?.first ?: o.date!!
+                if (current <= day || o.minutes <= 0) continue
+                val options = (if (o.assigneeId != null) listOf(o.assigneeId) else members).sortedBy { loadOf(it, day) }
+                val pick = options.firstOrNull { loadOf(it, day) + o.minutes <= cap } ?: continue
+                val old = at?.second ?: o.assigneeId
+                if (old != null) {
+                    loadOf(old, current) // a régi nap terhelése legyen meg, mielőtt csökken
+                    load.merge(old to current, -o.minutes, Int::plus)
+                }
+                load.merge(pick to day, o.minutes, Int::plus)
+                placed[o.task.id] = day to pick
+            }
+            day = day.plusDays(1)
+        }
+        val out = open.mapNotNull { o ->
+            val (d, who) = placed[o.task.id] ?: return@mapNotNull null
+            if (d == o.date && who == o.assigneeId) null else PlanMove(o.task.id, o.task.title, o.date!!, d, who, o.minutes)
         }
         return out.sortedWith(compareBy({ it.to }, { it.title.lowercase() }))
     }
@@ -327,6 +385,42 @@ enum class TaskSort(val label: String) {
     PRIORITY("Prioritás"),
     DUE("Határidő"),
 }
+
+/** A napi és heti nézet csoportosítása (R41). */
+enum class OccGroup(val label: String) {
+    CATEGORY("Kategória"),
+    PRIORITY("Prioritás"),
+    DURATION("Időtartam"),
+    NONE("Nincs"),
+}
+
+/** A napi és heti nézet rendezése a csoportokon belül (R41). */
+enum class OccSort(val label: String) {
+    PRIORITY("Prioritás (fontos elöl)"),
+    DURATION("Időtartam (rövid elöl)"),
+    CATEGORY("Kategória"),
+}
+
+/** Az időtartam szerinti csoportok (R41). */
+enum class DurationBand(val label: String) {
+    SHORT("Legfeljebb 15 perc"),
+    MEDIUM("16–30 perc"),
+    LONG("31–60 perc"),
+    HUGE("1 óránál hosszabb"),
+    ;
+
+    companion object {
+        fun of(minutes: Int): DurationBand = when {
+            minutes <= 15 -> SHORT
+            minutes <= 30 -> MEDIUM
+            minutes <= 60 -> LONG
+            else -> HUGE
+        }
+    }
+}
+
+/** Egy csoport a napi / heti nézetben; [title] null, ha nincs csoportosítás. */
+data class OccBlock(val title: String?, val occs: List<Occ>)
 
 /** Magyar ábécé szerinti összehasonlítás (á az a után, cs a c után stb.), kis- és nagybetűtől függetlenül. */
 private val huCollator: Collator = Collator.getInstance(Locale.forLanguageTag("hu-HU")).apply { strength = Collator.SECONDARY }

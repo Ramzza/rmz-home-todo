@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -38,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,7 +105,7 @@ fun TasksScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
             for (cat in Category.selectable) {
                 val list = sortTasks(tasks.filter { it.category.shown == cat }, sort, data, today)
                 if (list.isEmpty()) continue
-                item(key = "h:$cat") { SectionTitle("${cat.emoji} ${cat.label}", "${list.size} db", Modifier.testTag("catGroup:${cat.name}")) }
+                item(key = "h:$cat") { SectionTitle("${cat.emoji} ${cat.label}", "${list.size} db", Modifier.testTag("catGroup:${cat.name}"), app.compact) }
                 items(list, key = { it.id }) { TaskRow(app, data, it, due = due(it)) }
             }
         } else {
@@ -111,7 +113,7 @@ fun TasksScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
                 if (g == FreqGroup.ONCE) {
                     val (done, open) = list.partition { Planner.occ(data, it, OccKind.DATED, Planner.startDate(it.repeat)).done }
                     item(key = "h:once") {
-                        SectionTitle("📅 ${g.label}", "${open.size} nyitott", Modifier.testTag("group:${g.name}"))
+                        SectionTitle("📅 ${g.label}", "${open.size} nyitott", Modifier.testTag("group:${g.name}"), app.compact)
                     }
                     if (open.isEmpty()) item(key = "e:once") { EmptyHint("Nincs nyitott egyszeri teendő.") }
                     items(open, key = { it.id }) { TaskRow(app, data, it, showOnceDate = true, due = due(it)) }
@@ -124,7 +126,7 @@ fun TasksScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
                         if (showDoneOnce) items(done.sortedByDescending { Planner.startDate(it.repeat) }, key = { it.id }) { TaskRow(app, data, it, showOnceDate = true, dim = true) }
                     }
                 } else {
-                    item(key = "h:${g.name}") { SectionTitle("↻ ${g.label}", "${list.size} db", Modifier.testTag("group:${g.name}")) }
+                    item(key = "h:${g.name}") { SectionTitle("↻ ${g.label}", "${list.size} db", Modifier.testTag("group:${g.name}"), app.compact) }
                     items(list, key = { it.id }) { TaskRow(app, data, it, due = due(it)) }
                 }
             }
@@ -138,13 +140,16 @@ private fun TaskRow(app: AppState, data: HomeData, t: TaskDef, showOnceDate: Boo
     val compact = app.compact
     Row(
         Modifier.fillMaxWidth().clickable { app.open(Overlay.EditTask(t.id)) }.alpha(if (dim) 0.6f else 1f)
-            .padding(horizontal = 16.dp, vertical = if (compact) 6.dp else 10.dp).testTag("task:${t.title}"),
+            .heightIn(min = if (compact) COMPACT_ROW else 0.dp).padding(horizontal = 16.dp, vertical = if (compact) 0.dp else 10.dp).testTag("task:${t.title}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Tömör nézetben csak a cím és a felelős látszik (R32).
         if (!compact) PriorityTag(t.prio)
         Column(Modifier.weight(1f)) {
-            Text(t.title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                t.title, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
+            )
             if (compact) return@Column
             val repeat = if (t.repeat.type == RepeatType.ONCE && showOnceDate) Hu.dayName(Planner.startDate(t.repeat)) + ", " + Hu.short(Planner.startDate(t.repeat)) else Hu.repeat(t.repeat)
             val store = if (t.category == Category.SHOPPING) data.store(t.storeId)?.name else null
@@ -164,7 +169,7 @@ private fun TaskRow(app: AppState, data: HomeData, t: TaskDef, showOnceDate: Boo
                 )
             }
         }
-        MemberBadge(data.member(t.assigneeId))
+        MemberBadge(data.member(t.assigneeId), if (compact) 20 else 28)
     }
 }
 

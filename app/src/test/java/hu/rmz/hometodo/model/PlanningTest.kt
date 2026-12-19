@@ -128,6 +128,41 @@ class CarryOverTest {
     }
 
     @Test
+    fun priorityRisesOneLevelPerDaySlippedUpToTheHighest() {
+        val s = newPhone()
+        s.edit {
+            put(onceTask("x", tue.minusDays(1)).copy(priority = 4))
+            put(onceTask("top", tue.minusDays(1)).copy(priority = 1))
+            put(onceTask("jövő", tue.plusDays(9)).copy(priority = 4))
+            put(TaskDef("napi", "napi", repeat = Repeat(RepeatType.DAILY, tue.minusDays(5).toString()), priority = 4))
+        }
+        fun prio(id: String) = s.data.value.tasks[id]!!.priority
+        s.edit { carryOverOnce(tue) }
+        assertEquals(listOf(3, 1, 4, 4), listOf("x", "top", "jövő", "napi").map(::prio))
+        s.edit { carryOverOnce(tue) } // ugyanazon a napon újra megnyitva nem nő tovább
+        assertEquals(3, prio("x"))
+        s.edit { carryOverOnce(tue.plusDays(1)) }
+        assertEquals(2, prio("x"))
+        s.edit { carryOverOnce(tue.plusDays(8)) }
+        assertEquals(1, prio("x"))
+    }
+
+    /** Az egyik telefont naponta, a másikat csak két nap múlva nyitják meg, közben nincs szinkron. */
+    @Test
+    fun priorityDoesNotDependOnHowOftenThePhoneWasOpened() {
+        val a = newPhone("A")
+        val b = newPhone("B", 5_000)
+        a.edit { put(onceTask("x", tue).copy(priority = 5)) }
+        b.mergeRemote(a.data.value)
+        a.edit { carryOverOnce(tue.plusDays(1)) }
+        a.edit { carryOverOnce(tue.plusDays(2)) }
+        b.edit { carryOverOnce(tue.plusDays(2)) }
+        a.mergeRemote(b.data.value)
+        assertTrue(a.data.value.conflicts().isEmpty())
+        assertEquals(3, a.data.value.tasks["x"]!!.priority)
+    }
+
+    @Test
     fun bothPhonesCarryingOverIsNotAConflict() {
         val a = newPhone("A")
         val b = newPhone("B", 5_000)
@@ -140,6 +175,55 @@ class CarryOverTest {
         assertTrue(a.data.value.conflicts().isEmpty())
         assertEquals(a.data.value, b.data.value)
         assertEquals(tue.toString(), a.data.value.tasks["x"]!!.repeat.start)
+    }
+}
+
+/** R41: a napi és heti nézet csoportosítása és rendezése. */
+class ArrangeTest {
+    private fun t(id: String, cat: Category, prio: Int, min: Int) =
+        TaskDef(id, id, category = cat, priority = prio, minutes = min, repeat = Repeat(RepeatType.ONCE, tue.toString()))
+
+    private val d = HomeData(
+        tasks = listOf(
+            t("bolt", Category.SHOPPING, 4, 60),
+            t("hosszú", Category.CHORE, 1, 90),
+            t("rövid", Category.CHORE, 1, 10),
+            t("ráér", Category.CHORE, 5, 5),
+            t("cél", Category.GOAL, 2, 30), // régi kategória: Teendőként csoportosul
+            t("ügy", Category.OTHER, 3, 16),
+        ).associateBy { it.id },
+    )
+
+    private fun arrange(g: OccGroup, s: OccSort = OccSort.PRIORITY, data: HomeData = d) =
+        Planner.groupOccs(Planner.dated(data, tue, tue), data, g, s).map { b -> b.title to b.occs.map { it.task.id } }
+
+    @Test
+    fun defaultIsCategoryThenPriorityThenShorterFirst() {
+        val c = LocalConfig("d", "n")
+        assertEquals(
+            listOf("🛒 Bevásárlás" to listOf("bolt"), "🧹 Házimunka" to listOf("rövid", "hosszú", "ráér"), "📋 Teendő" to listOf("cél", "ügy")),
+            arrange(c.occGroup, c.occSort),
+        )
+    }
+
+    @Test
+    fun otherGroupsAndSorts() {
+        assertEquals(listOf("rövid", "hosszú"), arrange(OccGroup.PRIORITY).first { it.first == "1. prioritás" }.second)
+        assertEquals(
+            listOf("Legfeljebb 15 perc" to listOf("rövid", "ráér"), "16–30 perc" to listOf("cél", "ügy"), "31–60 perc" to listOf("bolt"), "1 óránál hosszabb" to listOf("hosszú")),
+            arrange(OccGroup.DURATION),
+        )
+        assertEquals(listOf(null to listOf("ráér", "rövid", "ügy", "cél", "bolt", "hosszú")), arrange(OccGroup.NONE, OccSort.DURATION))
+        assertEquals(listOf(null to listOf("bolt", "rövid", "hosszú", "ráér", "cél", "ügy")), arrange(OccGroup.NONE, OccSort.CATEGORY))
+        assertEquals(emptyList<Any>(), arrange(OccGroup.NONE, data = HomeData()))
+    }
+
+    @Test
+    fun doneTasksGoToTheEndOfTheirGroup() {
+        val s = newPhone()
+        s.edit { d.tasks.values.forEach { put(it) } }
+        s.edit { setDone(Planner.occ(data, data.tasks["rövid"]!!, OccKind.DATED, tue), true, null) }
+        assertEquals(listOf("hosszú", "ráér", "rövid"), arrange(OccGroup.CATEGORY, data = s.data.value)[1].second)
     }
 }
 

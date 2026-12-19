@@ -17,6 +17,8 @@ import hu.rmz.hometodo.model.PlanMove
 import hu.rmz.hometodo.model.Recipe
 import hu.rmz.hometodo.model.monday
 import hu.rmz.hometodo.model.Occ
+import hu.rmz.hometodo.model.OccGroup
+import hu.rmz.hometodo.model.OccSort
 import hu.rmz.hometodo.model.Planner
 import hu.rmz.hometodo.model.RecKind
 import hu.rmz.hometodo.model.Search
@@ -86,6 +88,8 @@ class AppState(
     var who by mutableStateOf<Who>(Who.All)
     var weekOffset by mutableIntStateOf(0)
     var rolling by mutableStateOf(false)
+    /** A „Hét” nézet első napja a lapozás szerint (R4). */
+    val weekFrom: LocalDate get() = if (rolling) today.plusDays(7L * weekOffset) else today.monday().plusWeeks(weekOffset.toLong())
     var statsWeekOffset by mutableIntStateOf(0)
     /** A részletező lapon mutatott alkalom. */
     var sheet by mutableStateOf<Occ?>(null)
@@ -145,6 +149,20 @@ class AppState(
         config.update { it.copy(compact = on) }
     }
 
+    /** A napi és heti nézet csoportosítása és rendezése (R41), ezen a telefonon megjegyezve. */
+    var occGroup by mutableStateOf(config.value.value.occGroup)
+        private set
+    var occSort by mutableStateOf(config.value.value.occSort)
+        private set
+    fun groupOccsBy(g: OccGroup) {
+        occGroup = g
+        config.update { it.copy(occGroup = g) }
+    }
+    fun sortOccsBy(s: OccSort) {
+        occSort = s
+        config.update { it.copy(occSort = s) }
+    }
+
     /** A bevásárlólista kategória vagy üzlet szerint csoportosít (R36), ezen a telefonon megjegyezve. */
     var shopByCategory by mutableStateOf(config.value.value.shopByCategory)
         private set
@@ -193,6 +211,13 @@ class AppState(
 
     /** Javaslat a [from]–[to] napok egyszeri teendőinek elosztására a napi kerettel (R37). */
     fun planDays(from: LocalDate, to: LocalDate): List<PlanMove> = Planner.autoPlan(store.data.value, from, to, dailyCap, today)
+
+    /** A fejlécből tervezhető napok (R37): a „Ma” fülön a választott nap, a „Hét” fülön a hét; múltbelire és más fülön null. */
+    val planRange: Pair<LocalDate, LocalDate>? get() = when (tab) {
+        Tab.TODAY -> viewDay to viewDay
+        Tab.WEEK -> weekFrom to weekFrom.plusDays(6)
+        else -> null
+    }?.takeIf { it.second >= today }
     fun applyPlan(moves: List<PlanMove>) = store.edit { applyPlan(moves) }
 
     // ------------------------------------------------------------ receptek, leltár, menü (R38–R40)

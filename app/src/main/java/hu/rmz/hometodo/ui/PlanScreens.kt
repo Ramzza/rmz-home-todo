@@ -42,7 +42,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import hu.rmz.hometodo.model.Member
+import hu.rmz.hometodo.model.OccGroup
+import hu.rmz.hometodo.model.OccSort
 import hu.rmz.hometodo.model.monday
 
 private fun LazyListScope.occSection(
@@ -50,11 +59,16 @@ private fun LazyListScope.occSection(
     showDate: Boolean = false, dim: Boolean = false, empty: String? = null, trailing: String? = null,
 ) {
     val shown = occs.filter(app::matches)
+    val compact = app.compact
     // Keresés közben csak a találatot tartalmazó részek látszanak (R30).
     if (shown.isEmpty() && (empty == null || app.query.isNotBlank())) return
-    item(key = "h:$title") { SectionTitle(title, trailing) }
-    if (shown.isEmpty()) item(key = "e:$title") { EmptyHint(empty!!) }
-    items(shown, key = { "$title:${it.key}" }) { OccRow(app, it, data, showDate = showDate, dim = dim) }
+    item(key = "h:$title") { SectionTitle(title, trailing, compact = compact) }
+    if (shown.isEmpty()) item(key = "e:$title") { EmptyHint(empty!!, compact) }
+    // A részen belül a választott csoportok és sorrend (R41).
+    for (b in Planner.groupOccs(shown, data, app.occGroup, app.occSort)) {
+        if (b.title != null) item(key = "g:$title:${b.title}") { GroupTitle(b.title, compact, Modifier.testTag("occGroup:$title:${b.title}")) }
+        items(b.occs, key = { "$title:${it.key}" }) { OccRow(app, it, data, showDate = showDate, dim = dim) }
+    }
 }
 
 private fun LazyListScope.noMatch(app: AppState, occs: List<Occ>) {
@@ -98,11 +112,9 @@ fun TodayScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
                 TextButton(onClick = { app.showDay(today) }, modifier = Modifier.padding(horizontal = 8.dp).testTag("dayToday")) { Text("Vissza a mához") }
             }
         }
-        item(key = "load") { LoadCard(if (isToday) "Mai teendők" else "Teendők: $dayTitle", Planner.summarize(plan.forSummary, members), data) }
-        if (day >= today) item(key = "autoplan") {
-            AutoPlanButton("Nap tervezése", app, Modifier.testTag("autoPlanDay")) { app.planDays(day, day) }
-        }
-        item(key = "who") { WhoFilter(app, members) }
+        // Tömör nézetben a személyenkénti összesítés helyén is teendők látszanak (R32).
+        if (!app.compact) item(key = "load") { LoadCard(if (isToday) "Mai teendők" else "Teendők: $dayTitle", Planner.summarize(plan.forSummary, members), data) }
+        item(key = "who") { FilterRow(app, members) }
         noMatch(app, plan.all)
         occSection(app, data, "Lejárt", plan.overdue, showDate = true)
         occSection(
@@ -122,7 +134,7 @@ fun TodayScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
 fun WeekScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
     val ctx = LocalContext.current
     val today = app.today
-    val from = if (app.rolling) today.plusDays(7L * app.weekOffset) else today.monday().plusWeeks(app.weekOffset.toLong())
+    val from = app.weekFrom
     val to = from.plusDays(6)
     val occs = Planner.range(data, from, to)
     val members = data.liveMembers
@@ -146,16 +158,13 @@ fun WeekScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
                 toast(ctx, if (n == 0) "Nincs elosztható teendő" else "$n alkalom kiosztva")
             })
         }
-        if (to >= today) item(key = "autoplan") {
-            AutoPlanButton("Hét tervezése", app, Modifier.testTag("autoPlanWeek")) { app.planDays(from, to) }
-        }
-        item(key = "who") { WhoFilter(app, members) }
+        item(key = "who") { FilterRow(app, members) }
         noMatch(app, occs)
 
         val flex = occs.filter { it.kind == OccKind.WEEK }
         val weekStarts = flex.mapNotNull { it.date }.distinct().sorted()
         for (w in weekStarts) {
-            val list = Planner.sortOccs(flex.filter { it.date == w }, data)
+            val list = flex.filter { it.date == w }
             val title = if (weekStarts.size == 1) "A héten bármikor" else "Bármikor: ${Hu.range(w, w.plusDays(6))}"
             occSection(app, data, title, list, trailing = sectionTrailing(list.filter(app::matches)))
         }
@@ -163,7 +172,7 @@ fun WeekScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
         var d = from
         while (d <= to) {
             val day = d
-            val list = Planner.sortOccs(occs.filter { it.kind == OccKind.DATED && it.date == day }, data)
+            val list = occs.filter { it.kind == OccKind.DATED && it.date == day }
             occSection(
                 app, data, dayHeader(day, today), list,
                 dim = day < today, empty = "—", trailing = sectionTrailing(list.filter(app::matches)),
@@ -174,47 +183,93 @@ fun WeekScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
     }
 }
 
+/** Személyszűrő, mellette a csoportosítás és rendezés menüje (R41). */
+@Composable
+private fun FilterRow(app: AppState, members: List<Member>) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { WhoFilter(app, members) }
+        ArrangeMenu(app)
+    }
+}
+
+/** A napi és heti nézet csoportosítása és rendezése (R41). Nyitva marad, hogy a kettő együtt állítható legyen. */
+@Composable
+private fun ArrangeMenu(app: AppState) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag("arrange")) { Icon(AppIcons.Sort, "Csoportosítás és rendezés") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            MenuHeading("Csoportosítás")
+            OccGroup.entries.forEach { g -> MenuChoice(g.label, app.occGroup == g, "occGroupBy:${g.name}") { app.groupOccsBy(g) } }
+            HorizontalDivider()
+            MenuHeading("Rendezés")
+            OccSort.entries.forEach { s -> MenuChoice(s.label, app.occSort == s, "occSortBy:${s.name}") { app.sortOccsBy(s) } }
+        }
+    }
+}
+
+@Composable
+private fun MenuHeading(text: String) =
+    Text(text, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+
+@Composable
+private fun MenuChoice(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label) }, onClick = onClick,
+        leadingIcon = { RadioButton(selected = selected, onClick = null) },
+        modifier = Modifier.testTag(tag),
+    )
+}
+
 /**
- * Automatikus tervezés (R37): a gomb kiszámolja, mely egyszeri teendők kerüljenek későbbre (vagy kihez), hogy senkinek
- * ne legyen egy napon a keretnél több teendője; a javaslat jóváhagyás után érvényes.
+ * Automatikus tervezés a fejlécből (R37): kiszámolja, mely egyszeri teendők kerüljenek későbbre, előrébb vagy máshoz, hogy
+ * mindenkinek a napi keretig legyen teendője; a javaslatból kivehető, ami mégse változzon, és csak jóváhagyás után érvényes.
  */
 @Composable
-private fun AutoPlanButton(label: String, app: AppState, modifier: Modifier, plan: () -> List<PlanMove>) {
+fun AutoPlanAction(app: AppState) {
     val ctx = LocalContext.current
     val cap = app.config.value.collectAsState().value.dailyCapMinutes
+    val range = app.planRange
+    val week = app.tab == Tab.WEEK
     var moves by remember { mutableStateOf<List<PlanMove>?>(null) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(
-            onClick = {
-                val m = plan()
-                if (m.isEmpty()) toast(ctx, "Minden belefér a napi ${Hu.minutes(cap)} keretbe.") else moves = m
-            },
-            modifier = modifier,
-        ) { Text("$label (max ${Hu.minutes(cap)}/fő)") }
-    }
+    IconButton(
+        onClick = {
+            val (from, to) = range ?: return@IconButton
+            val m = app.planDays(from, to)
+            if (m.isEmpty()) toast(ctx, "Nincs mit átütemezni (napi keret: ${Hu.minutes(cap)}/fő).") else moves = m
+        },
+        enabled = range != null,
+        modifier = Modifier.testTag(if (week) "autoPlanWeek" else "autoPlanDay"),
+    ) { Icon(AppIcons.AutoPlan, if (week) "Hét tervezése" else "Nap tervezése") }
     moves?.let { m ->
         val data = app.store.data.value
+        var skipped by remember(m) { mutableStateOf(emptySet<String>()) }
+        val chosen = m.filter { it.taskId !in skipped }
         AlertDialog(
             onDismissRequest = { moves = null },
-            title = { Text("Automatikus tervezés") },
+            title = { Text(if (week) "Hét tervezése" else "Nap tervezése") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        "Az ismétlődő teendők maradnak. Hogy senkinek ne legyen egy napon több teendője a keretnél (${Hu.minutes(cap)}), ezek az egyszeri teendők változnak:",
+                        "Napi keret: ${Hu.minutes(cap)}/fő. Ami nem fér bele, későbbre kerül; a szabad időre későbbi egyszeri teendők jönnek előre. Az ismétlődők maradnak.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     for (mv in m) {
                         val day = if (mv.to == mv.from) Hu.short(mv.to) else "${Hu.short(mv.from)} → ${dayHeader(mv.to, app.today)}"
-                        Text(
-                            "• ${mv.title} (${Hu.minutes(mv.minutes)}): $day · ${data.member(mv.assigneeId)?.name ?: "?"}",
-                            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("move:${mv.title}"),
-                        )
+                        val toggle = { skipped = if (mv.taskId in skipped) skipped - mv.taskId else skipped + mv.taskId }
+                        Row(Modifier.fillMaxWidth().clickable(onClick = toggle).testTag("move:${mv.title}"), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = mv.taskId !in skipped, onCheckedChange = { toggle() })
+                            Text("${mv.title} (${Hu.minutes(mv.minutes)}): $day · ${data.member(mv.assigneeId)?.name ?: "?"}", style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                     Text("A keret a Beállításokban módosítható.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = {
-                TextButton(onClick = { app.applyPlan(m); moves = null; toast(ctx, "${m.size} teendő átütemezve") }, modifier = Modifier.testTag("applyPlan")) { Text("Alkalmazás") }
+                TextButton(
+                    onClick = { app.applyPlan(chosen); moves = null; toast(ctx, "${chosen.size} teendő átütemezve") },
+                    enabled = chosen.isNotEmpty(), modifier = Modifier.testTag("applyPlan"),
+                ) { Text("Alkalmazás") }
             },
             dismissButton = { TextButton(onClick = { moves = null }) { Text("Mégse") } },
         )

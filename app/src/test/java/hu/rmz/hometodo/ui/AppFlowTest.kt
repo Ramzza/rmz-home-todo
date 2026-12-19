@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import hu.rmz.hometodo.AppContainer
 import hu.rmz.hometodo.AppRoot
 import hu.rmz.hometodo.data.PlainKeyProtector
@@ -523,7 +524,9 @@ class AppFlowTest {
         assertEquals(today.plusDays(1).toString(), app.store.data.value.liveTasks.single { it.title == "Csomag átvétele" }.repeat.start)
         rule.onNodeWithTag("occ:Csomag átvétele").assertIsDisplayed()
         // a holnapi feladat előre kipipálható
-        tapTag("check:Csomag átvétele")
+        // szemantikus kattintás: a sor a + gomb alá kerülhet
+        rule.onNodeWithTag("check:Csomag átvétele").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
         assertTrue(Planner.dated(app.store.data.value, today.plusDays(1), today.plusDays(1)).single { it.task.title == "Csomag átvétele" }.done)
         tapTag("dayToday")
         rule.onNodeWithTag("dayPick").assert(hasText("Ma", substring = true))
@@ -545,6 +548,7 @@ class AppFlowTest {
         val t = app.store.data.value.liveTasks.single { it.title == "Csekk befizetése" }
         assertEquals(clock.toString(), t.repeat.start)
         assertEquals(today.toString(), t.carriedFrom)
+        assertEquals(1, t.priority) // két napot csúszott: 3 → 1
         rule.onNodeWithTag("occ:Csekk befizetése").assertIsDisplayed()
         rule.onNodeWithText("Lejárt").assertDoesNotExist()
         tapTag("tab:TASKS")
@@ -579,12 +583,20 @@ class AppFlowTest {
         createHousehold()
         val title = "Mosogatás / mosogatógép"
         rule.onNodeWithTag("occ:$title").assert(hasText("15 perc", substring = true))
+        fun height(tag: String) = rule.onNodeWithTag(tag).getUnclippedBoundsInRoot().let { it.bottom - it.top }
+        val normal = height("occ:$title")
         tapTag("compact")
+        // a sor alacsonyabb, és a személyenkénti összesítés helyén is teendők vannak
+        assertTrue("$normal → ${height("occ:$title")}", height("occ:$title") <= 40.dp && normal >= 48.dp)
+        rule.onNodeWithTag("load:Mai teendők").assertDoesNotExist()
+        tapTag("check:$title")
+        rule.onNodeWithTag("check:$title").assertIsOn()
         assertTrue(app.config.value.value.compact)
         rule.onNodeWithTag("occ:$title").assert(!hasText("15 perc", substring = true))
         rule.onNodeWithTag("occ:$title").assert(!hasText("P2", substring = true))
         tapTag("tab:TASKS")
         rule.onNodeWithTag("task:$title").assert(!hasText("15 perc", substring = true))
+        assertTrue(height("task:$title") <= 40.dp)
         tapTag("compact")
         assertTrue(!app.config.value.value.compact)
         rule.onNodeWithTag("task:$title").assert(hasText("15 perc", substring = true))
