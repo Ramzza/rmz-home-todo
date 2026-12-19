@@ -3,6 +3,7 @@ package hu.rmz.hometodo.ui
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -23,6 +24,7 @@ import hu.rmz.hometodo.model.InvItem
 import hu.rmz.hometodo.model.Kitchen
 import hu.rmz.hometodo.model.OccGroup
 import hu.rmz.hometodo.model.OccSort
+import hu.rmz.hometodo.model.Planner
 import hu.rmz.hometodo.model.Recipe
 import hu.rmz.hometodo.model.Repeat
 import hu.rmz.hometodo.model.RepeatType
@@ -135,6 +137,22 @@ class HomeFlowTest {
         assertEquals(listOf(OccGroup.DURATION, OccSort.DURATION), app.config.value.value.let { listOf(it.occGroup, it.occSort) })
         rule.onNodeWithTag("occGroup:Ma:🧹 Házimunka").assertDoesNotExist()
         rule.onNodeWithTag("occGroup:Ma:Legfeljebb 15 perc").assertExists()
+    }
+
+    /** R41: a kész teendő a Ma lista legvégére kerül, a többi rész (pl. a heti teendők) után. */
+    @Test
+    fun doneTaskMovesBelowEveryOtherSection() {
+        val title = "Mosogatás / mosogatógép"
+        tapTag("compact") // így minden rész kifér a képernyőre
+        fun top(tag: String) = rule.onNodeWithTag(tag).getUnclippedBoundsInRoot().top
+        assertTrue(top("occ:$title") < top("occ:Porszívózás"))
+        tapTag("check:$title")
+        assertTrue(top("occ:$title") > top("occ:Porszívózás"))
+        rule.onNodeWithText(Planner.DONE_TITLE).assertIsDisplayed()
+        rule.onNodeWithText("Mára nincs több teendő. 🎉").assertIsDisplayed()
+        tapTag("check:$title")
+        rule.onNodeWithText(Planner.DONE_TITLE).assertDoesNotExist()
+        assertTrue(top("occ:$title") < top("occ:Porszívózás"))
     }
 
     @Test

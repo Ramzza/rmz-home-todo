@@ -66,8 +66,8 @@ enum class Category(val label: String, val emoji: String) {
     val shown: Category get() = if (this == CHORE || this == SHOPPING) this else OTHER
 
     companion object {
-        /** A választható kategóriák a szerkesztőben és a csoportosításban (R26). */
-        val selectable = listOf(SHOPPING, CHORE, OTHER)
+        /** A választható kategóriák a szerkesztőben és a csoportosításban, ebben a sorrendben (R26, R41). */
+        val selectable = listOf(OTHER, SHOPPING, CHORE)
 
         /** Az új feladat kategóriája (R26). */
         val DEFAULT = OTHER

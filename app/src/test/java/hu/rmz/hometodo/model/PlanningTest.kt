@@ -201,7 +201,7 @@ class ArrangeTest {
     fun defaultIsCategoryThenPriorityThenShorterFirst() {
         val c = LocalConfig("d", "n")
         assertEquals(
-            listOf("🛒 Bevásárlás" to listOf("bolt"), "🧹 Házimunka" to listOf("rövid", "hosszú", "ráér"), "📋 Teendő" to listOf("cél", "ügy")),
+            listOf("📋 Teendő" to listOf("cél", "ügy"), "🛒 Bevásárlás" to listOf("bolt"), "🧹 Házimunka" to listOf("rövid", "hosszú", "ráér")),
             arrange(c.occGroup, c.occSort),
         )
     }
@@ -214,16 +214,20 @@ class ArrangeTest {
             arrange(OccGroup.DURATION),
         )
         assertEquals(listOf(null to listOf("ráér", "rövid", "ügy", "cél", "bolt", "hosszú")), arrange(OccGroup.NONE, OccSort.DURATION))
-        assertEquals(listOf(null to listOf("bolt", "rövid", "hosszú", "ráér", "cél", "ügy")), arrange(OccGroup.NONE, OccSort.CATEGORY))
+        assertEquals(listOf(null to listOf("cél", "ügy", "bolt", "rövid", "hosszú", "ráér")), arrange(OccGroup.NONE, OccSort.CATEGORY))
         assertEquals(emptyList<Any>(), arrange(OccGroup.NONE, data = HomeData()))
     }
 
     @Test
-    fun doneTasksGoToTheEndOfTheirGroup() {
+    fun doneTasksComeAfterEveryGroup() {
         val s = newPhone()
         s.edit { d.tasks.values.forEach { put(it) } }
-        s.edit { setDone(Planner.occ(data, data.tasks["rövid"]!!, OccKind.DATED, tue), true, null) }
-        assertEquals(listOf("hosszú", "ráér", "rövid"), arrange(OccGroup.CATEGORY, data = s.data.value)[1].second)
+        s.edit { setDone(Planner.occ(data, data.tasks["cél"]!!, OccKind.DATED, tue), true, null) }
+        assertEquals(
+            listOf("📋 Teendő" to listOf("ügy"), "🛒 Bevásárlás" to listOf("bolt"), "🧹 Házimunka" to listOf("rövid", "hosszú", "ráér"), Planner.DONE_TITLE to listOf("cél")),
+            arrange(OccGroup.CATEGORY, data = s.data.value),
+        )
+        for (g in OccGroup.entries) assertEquals(Planner.DONE_TITLE to listOf("cél"), arrange(g, data = s.data.value).last())
     }
 }
 

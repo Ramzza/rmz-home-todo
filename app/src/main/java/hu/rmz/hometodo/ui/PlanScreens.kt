@@ -66,8 +66,9 @@ private fun LazyListScope.occSection(
     if (shown.isEmpty()) item(key = "e:$title") { EmptyHint(empty!!, compact) }
     // A részen belül a választott csoportok és sorrend (R41).
     for (b in Planner.groupOccs(shown, data, app.occGroup, app.occSort)) {
-        if (b.title != null) item(key = "g:$title:${b.title}") { GroupTitle(b.title, compact, Modifier.testTag("occGroup:$title:${b.title}")) }
-        items(b.occs, key = { "$title:${it.key}" }) { OccRow(app, it, data, showDate = showDate, dim = dim) }
+        // Az „Elvégezve” rész önálló szakaszként is állhat, ott nem kell még egyszer a címe.
+        if (b.title != null && b.title != title) item(key = "g:$title:${b.title}") { GroupTitle(b.title, compact, Modifier.testTag("occGroup:$title:${b.title}")) }
+        items(b.occs, key = { "$title:${b.title}:${it.key}" }) { OccRow(app, it, data, showDate = showDate, dim = dim) }
     }
 }
 
@@ -116,14 +117,22 @@ fun TodayScreen(app: AppState, data: HomeData, contentPadding: PaddingValues) {
         if (!app.compact) item(key = "load") { LoadCard(if (isToday) "Mai teendők" else "Teendők: $dayTitle", Planner.summarize(plan.forSummary, members), data) }
         item(key = "who") { FilterRow(app, members) }
         noMatch(app, plan.all)
-        occSection(app, data, "Lejárt", plan.overdue, showDate = true)
+        // Ami kész (vagy kimarad), az a lista legvégén, minden rész után van (R41).
+        fun open(occs: List<Occ>) = occs.filter { !it.closed }
+        occSection(app, data, "Lejárt", open(plan.overdue), showDate = true)
         occSection(
-            app, data, dayTitle, plan.today, dim = day < today,
-            empty = if (isToday) "Mára nincs több teendő. 🎉" else "Erre a napra nincs teendő.",
+            app, data, dayTitle, open(plan.today), dim = day < today,
+            empty = when {
+                isToday -> "Mára nincs több teendő. 🎉"
+                plan.today.isEmpty() -> "Erre a napra nincs teendő."
+                else -> "Erre a napra nincs több teendő. 🎉"
+            },
             trailing = sectionTrailing(plan.today.filter(app::matches)),
         )
-        occSection(app, data, if (day.monday() == today.monday()) "Ezen a héten bármikor" else "A héten bármikor (${Hu.range(day.monday(), day.monday().plusDays(6))})", plan.thisWeek, trailing = sectionTrailing(plan.thisWeek.filter(app::matches)))
-        occSection(app, data, "Bármikor / célok", plan.anytime)
+        occSection(app, data, if (day.monday() == today.monday()) "Ezen a héten bármikor" else "A héten bármikor (${Hu.range(day.monday(), day.monday().plusDays(6))})", open(plan.thisWeek), trailing = sectionTrailing(plan.thisWeek.filter(app::matches)))
+        occSection(app, data, "Bármikor / célok", open(plan.anytime))
+        val done = plan.all.filter { it.closed }
+        occSection(app, data, Planner.DONE_TITLE, done, dim = day < today, trailing = "${done.count(app::matches)} db")
         item(key = "pad") { Spacer(Modifier.height(88.dp)) }
     }
     if (pickDay) HuDatePickerDialog(day, onDismiss = { pickDay = false }) { app.showDay(it) }

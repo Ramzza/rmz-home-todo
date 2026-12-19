@@ -187,20 +187,27 @@ object Planner {
         )
     }
 
-    /** Alkalmak a választott csoportokban és sorrendben (R41); üres csoport nincs. Csoportosítás nélkül egyetlen, cím nélküli csoport. */
+    /**
+     * Alkalmak a választott csoportokban és sorrendben (R41); üres csoport nincs, csoportosítás nélkül a csoport cím nélküli.
+     * Az elvégzett és kihagyott alkalmak nem a saját csoportjukban, hanem együtt, minden csoport után vannak.
+     */
     fun groupOccs(list: List<Occ>, data: HomeData, group: OccGroup, sort: OccSort): List<OccBlock> {
-        val sorted = sortOccs(list, data, sort)
+        val (closed, sorted) = sortOccs(list, data, sort).partition { it.closed }
         fun <K> by(keys: List<K>, title: (K) -> String, key: (Occ) -> K): List<OccBlock> {
             val map = sorted.groupBy(key)
             return keys.mapNotNull { k -> map[k]?.let { OccBlock(title(k), it) } }
         }
-        return when (group) {
+        val open = when (group) {
             OccGroup.NONE -> if (sorted.isEmpty()) emptyList() else listOf(OccBlock(null, sorted))
             OccGroup.CATEGORY -> by(Category.selectable, { "${it.emoji} ${it.label}" }) { it.task.category.shown }
             OccGroup.PRIORITY -> by((PRIORITY_HIGHEST..PRIORITY_LOWEST).toList(), { "$it. prioritás" }) { it.task.prio }
             OccGroup.DURATION -> by(DurationBand.entries, { it.label }) { DurationBand.of(it.minutes) }
         }
+        return if (closed.isEmpty()) open else open + OccBlock(DONE_TITLE, closed)
     }
+
+    /** Az elvégzett (és kihagyott) alkalmak részének címe. */
+    const val DONE_TITLE = "✓ Elvégezve"
 
     /** Személyenkénti összesítés; az utolsó elem a „Bárki” vödör (R5). A kihagyott alkalmak nem számítanak (R24). */
     fun summarize(occs: List<Occ>, members: List<Member>): List<Load> {
